@@ -297,6 +297,55 @@ int main(int argc, char **argv)
         host_esp_load_audio(sp);
     }
 
+    {
+        // text for the MSX's font: UTF-8, else Latin-1 / Windows-1252 (a station's title often is); the
+        // accents dropped, Central European, Cyrillic and Greek letters plain, emoji left out, no '?'
+        static const struct { const char *in, *out; } t[] = {
+            { "Beyonc\xc3\xa9 - D\xc3\xa9j\xc3\xa0 Vu", "Beyonce - Deja Vu" },
+            { "Beyonc\xe9 - D\xe9j\xe0 Vu", "Beyonce - Deja Vu" },                         // Latin-1
+            { "Sigur R\xf3s - Hopp\xedpolla", "Sigur Ros - Hoppipolla" },                    // (0xF3: not a 4-byte start)
+            { "\x93Hello\x94 \x96 It\x92s \x85", "\"Hello\" - It's ." },                     // Windows-1252
+            { "Dvo\xc5\x99\xc3\xa1k, Chopin: \xc5\x81\xc3\xb3" "d\xc5\xba, Pet\xc5\x91" "fi", "Dvorak, Chopin: Lodz, Petofi" },
+            { "Rom\xc3\xa2nia: \xc8\x98tefan \xc8\x9a\xc4\x83ranu", "Romania: Stefan Taranu" },
+            { "\xd0\x9c\xd1\x83\xd0\xb7\xd1\x8b\xd0\xba\xd0\xb0", "Muzyka" },               // Музыка
+            { "\xce\x9c\xce\xbf\xcf\x85\xcf\x83\xce\xb9\xce\xba\xce\xae", "Moysiki" },     // Μουσική (a letter for a letter)
+            { "Party \xf0\x9f\x8e\x89\xef\xb8\x8f time \xe2\x9c\xa8", "Party  time" },       // 🎉️ ✨
+            { "Stra\xc3\x9f" "e \xe2\x80\x9e" "Br\xc3\xbc" "cke\xe2\x80\x9c \xe2\x82\xac" "5", "Strase \"Brucke\" E5" },
+        };
+        for (size_t i = 0; i < sizeof t / sizeof t[0]; i++)
+        {
+            char o[80];
+            pva_copy_ascii(o, sizeof o, t[i].in, strlen(t[i].in));
+            CHECK(!strcmp(o, t[i].out), "text for the MSX: '%s', not '%s'", t[i].out, o);
+        }
+    }
+
+    {
+        // the MSX's own letters (PVA_C_CHARSET 1): kept as Latin-1 inside (folding twice: the same), the
+        // MSX's codes on the way out (é 82h, Ä 8Eh, ñ A4h, õ B5h), UTF-8 for the web and the card; the MSX
+        // link's PC sends the codes already; without it (0): plain letters, the link's codes too
+        char a[80], b[80], c[80];
+        pva_msx_chars = true;
+        pva_copy_ascii(a, sizeof a, "Beyonc\xc3\xa9 \xc3\x84rzte Espa\xc3\xb1" "a Jo\xc3\xa3o L\xc3\xb5" "e \xc5\x81\xc3\xb3" "d\xc5\xba", 100);
+        pva_copy_ascii(b, sizeof b, a, strlen(a));
+        CHECK(!strcmp(a, b), "MSX letters: folding again gives the same ('%s', '%s')", a, b);
+        pva_to_msx(c, sizeof c, a, strlen(a));
+        CHECK(!strcmp(c, "Beyonc\x82 \x8erzte Espa\xa4" "a Jo\xb1o L\xb5" "e L\xa2" "dz"), "MSX letters: its codes out ('%s')", c);
+        pva_to_utf8(b, sizeof b, a);
+        CHECK(!strcmp(b, "Beyonc\xc3\xa9 \xc3\x84rzte Espa\xc3\xb1" "a Jo\xc3\xa3o L\xc3\xb5" "e L\xc3\xb3" "dz"), "MSX letters: UTF-8 again for the web ('%s')", b);
+        pva_dir_urlenc(b, sizeof b, "Beyonc\xe9");
+        CHECK(!strcmp(b, "Beyonc%C3%A9"), "MSX letters: a search's address in UTF-8 (%s)", b);
+        pva_dir_urlenc(b, sizeof b, "Caf\x82 \x81");           // (the MSX's keyboard, the link's text: its codes)
+        CHECK(!strcmp(b, "Caf%C3%A9%20%C3%BC"), "MSX letters: the MSX's codes in an address (%s)", b);
+        pva_to_msx(c, sizeof c, "Caf\x82 Mot\x94rhead", 20);
+        CHECK(!strcmp(c, "Caf\x82 Mot\x94rhead"), "MSX letters: the link's codes as they are ('%s')", c);
+        pva_msx_chars = false;
+        pva_to_msx(c, sizeof c, "Caf\x82 Mot\x94rhead \xc3\xa9", 30);
+        CHECK(!strcmp(c, "Cafe Motorhead e"), "plain letters: the link's codes and UTF-8 folded ('%s')", c);
+        pva_copy_ascii(a, sizeof a, "Beyonc\xc3\xa9", 20);
+        CHECK(!strcmp(a, "Beyonce"), "plain letters: as before ('%s')", a);
+    }
+
     // the PicoAmp ROM's: the SRAM cache - the ROM - core 1's stack - the HAL's heap and microSD buffers
     static uint8_t arena[256 * 1024 - 64 * 1024 - 8 * 1024 - 16 * 1024 - 2304];
     // as the firmware: 128 KB left by Nextor - 8 KB core 1 stack - FatFs name buffers - the heap's piece;
@@ -325,8 +374,9 @@ int main(int argc, char **argv)
     uint16_t cnt = (uint16_t)(reply[0] | (reply[1] << 8));
     CHECK(!strcmp((char *)reply + 2, "/"), "path '/'");
     int n = list_dir(cnt);
-    CHECK(n == 3 && !strcmp(ents[0].name, "Internet radio") && !strcmp(ents[1].name, "MUSIC") && !strcmp(ents[2].name, "SYMBOS"),
-          "root: %d entries, the radio directory first (hidden folder left out)", n);
+    CHECK(n == 5 && !strcmp(ents[0].name, "Internet radio") && !strcmp(ents[1].name, "Network") && ents[1].type == PVA_DE_DIR &&
+          !strcmp(ents[2].name, "MUSIC") && !strcmp(ents[3].name, "PICTURES") && !strcmp(ents[4].name, "SYMBOS"),
+          "root: %d entries, the radio directory and Network first (hidden folder left out): %s %s %s %s", n, ents[0].name, ents[1].name, ents[2].name, ents[3].name);
     CHECK(cmd_str(PVA_C_DIR_OPEN, "\\MUSIC\\") == PVA_OK, "open \\MUSIC\\ (backslashes, trailing slash)");
     cnt = (uint16_t)(reply[0] | (reply[1] << 8));
     n = list_dir(cnt);
@@ -936,8 +986,8 @@ int main(int argc, char **argv)
         CHECK(cmd_u16(PVA_C_DIR_ENTER, 0) == PVA_OK && !strcmp((char *)reply + 2, "/Internet radio"), "enter it: '%s'", reply + 2);
         n = list_dir((uint16_t)(reply[0] | (reply[1] << 8)));
         for (int i = 0; i < n; i++) printf("    %d %s\n", ents[i].type, ents[i].name);
-        CHECK(n == 8 && ents[0].type == PVA_DE_PARENT && find(n, "Favourites") == 1 && find(n, "By country") == 5 && find(n, "By genre") == 6 && find(n, "By decade") == 7,
-              "home: '..', 3 rankings, country, genre, decade");
+        CHECK(n == 9 && ents[0].type == PVA_DE_PARENT && find(n, "Favourites") == 1 && find(n, "By country") == 5 && find(n, "By genre") == 6 && find(n, "By decade") == 7
+              && find(n, "Sonos") == 8, "home: '..', 3 rankings, country, genre, decade, Sonos");
         uint32_t req0 = host_esp_requests;
         read_status();
         uint8_t g0 = st[PVA_ST_DIR_GEN];
@@ -1178,6 +1228,19 @@ int main(int argc, char **argv)
                 CHECK(cmd(PVA_C_CFG_SET, kv, sizeof kv) == PVA_OK, "CFG_SET clock.face");
             }
             CHECK(cmd_str(PVA_C_CFG_GET, "Clock.Face") == PVA_OK && !strcmp((char *)reply, "analog"), "CFG_GET (any case): %s", reply);
+            {
+                // PVA_C_CHARSET 1 (PicoAmp on a European MSX): a text reply has the MSX's codes (é: 82h);
+                // PING (another program starts): plain letters again
+                static const char kv[] = "location.name\0Caf\xc3\xa9 M\xc3\xbcnchen";
+                CHECK(cmd(PVA_C_CFG_SET, kv, sizeof kv) == PVA_OK, "CFG_SET a place with accents");
+                uint8_t one = 1;
+                CHECK(cmd(PVA_C_CHARSET, &one, 1) == PVA_OK, "CHARSET 1");
+                CHECK(cmd_str(PVA_C_CFG_GET, "location.name") == PVA_OK && !strcmp((char *)reply, "Caf\x82 M\x81nchen"), "CHARSET 1: the MSX's codes in a reply ('%s')", reply);
+                CHECK(cmd(PVA_C_PING, NULL, 0) == PVA_OK, "PING");
+                CHECK(cmd_str(PVA_C_CFG_GET, "location.name") == PVA_OK && !strcmp((char *)reply, "Caf\xc3\xa9 M\xc3\xbcnchen"), "after PING: as it is again ('%s')", reply);
+                static const char k0[] = "location.name\0Sydney, New South Wales, AU";
+                cmd(PVA_C_CFG_SET, k0, sizeof k0);
+            }
             CHECK(cmd(PVA_C_CFG_TEXT, NULL, 0) == PVA_OK, "CFG_TEXT");
             reply[reply_len] = 0;
             CHECK(!strcmp((char *)reply, "[location]\r\nmode=place\r\nname=Sydney, New South Wales, AU\r\nlat=-33.86785\r\nlon=151.20732\r\n\r\n[clock]\r\nface=analog\r\n"),
@@ -1832,7 +1895,7 @@ int main(int argc, char **argv)
         host_esp_present = false;
         cmd_str(PVA_C_DIR_OPEN, "/");
         n = list_dir((uint16_t)(reply[0] | (reply[1] << 8)));
-        CHECK(n == 2 && !strcmp(ents[0].name, "MUSIC"), "no ESP: no radio entry in the root");
+        CHECK(n == 3 && !strcmp(ents[0].name, "MUSIC") && find(n, "Network") < 0, "no ESP: no radio entry and no Network in the root (%d)", n);
         host_esp_present = true;
         CHECK(cmd(PVA_C_DIAG, NULL, 0) == PVA_OK && strstr((char *)reply, "Radio list:"), "DIAG:\n%s", reply);
 
@@ -1990,6 +2053,9 @@ int main(int argc, char **argv)
                 f_closedir(&d_); } } } while (0)
             #define FILES(dir) ({ int n_ = 0; DIR d_; FILINFO f_; if (f_opendir(&d_, dir) == FR_OK) { \
                 while (f_readdir(&d_, &f_) == FR_OK && f_.fname[0]) n_++; f_closedir(&d_); } n_; })
+            #define CLEAR_COVERS() do { DIR d_; FILINFO f_; char fn_[300]; if (f_opendir(&d_, "0:/PICOAMP/COVERS") == FR_OK) { \
+                while (f_readdir(&d_, &f_) == FR_OK && f_.fname[0]) { snprintf(fn_, sizeof fn_, "0:/PICOAMP/COVERS/%s", f_.fname); f_unlink(fn_); } \
+                f_closedir(&d_); } } while (0)
             #define COVER_NOW() (cmd(PVA_C_COVER_GET, NULL, 0) == PVA_OK ? fnv_reply() : 0u)
             CLEAR_CARD();
             uint32_t g0 = host_esp_logo_gets, i0 = host_esp_itunes_asks, t0 = pva_hal_millis();
@@ -2060,6 +2126,46 @@ int main(int argc, char **argv)
                 read_status();
                 CHECK(same && st[PVA_ST_COVER_STATE] == PVA_COVER_READY, "the cover back; PIC_COVER then: the same one, nothing to do");
             }
+            {
+                // the full screen cover while the songs change (as the ROM's pictures page does it: another
+                // generation, ready: PIC_COVER; made: PIC_CLOSE). Borrowing the memory stops a song's question,
+                // whose connection is still closing when the big one asks: it waits (it failed, and the next
+                // song's question stopped again: the old cover stayed for good)
+                CLEAR_COVERS();
+                char big_src[300] = "", want[300] = "";
+                uint8_t cgen = st[PVA_ST_COVER_GEN], ld = 0, zero = 0;
+                int fails = 0, songs_big = 0;
+                for (int f = 0; f < 750; f++)           // 15 s of 20 ms frames
+                {
+                    run_ms(20);
+                    read_status();
+                    if (ld == 0)
+                    {
+                        pva_art_src_t s;
+                        if (pva_art_source(&s) && pva_art_state() == PVA_COVER_READY) snprintf(want, sizeof want, "%s", s.s);
+                        if (st[PVA_ST_COVER_GEN] != cgen && st[PVA_ST_COVER_STATE] == PVA_COVER_READY)
+                        {
+                            cgen = st[PVA_ST_COVER_GEN];
+                            if (cmd(PVA_C_PIC_COVER, &zero, 1) == PVA_OK && reply[0] == 0) ld = 1;
+                        }
+                    }
+                    else
+                    {
+                        uint8_t mx = 6;
+                        if (cmd(PVA_C_PIC_GET, &mx, 1) != PVA_OK) break;
+                        if (reply[0] == 2 || reply[0] == 3)
+                        {
+                            if (reply[0] == 3) fails++;
+                            else { snprintf(big_src, sizeof big_src, "%s", want); if (strstr(want, "art.test")) songs_big++; }
+                            cmd(PVA_C_PIC_CLOSE, NULL, 0);
+                            ld = 0;
+                        }
+                    }
+                }
+                if (ld) cmd(PVA_C_PIC_CLOSE, NULL, 0);
+                CHECK(!fails && songs_big >= 1, "full screen: a new song's cover comes while the songs change (%d covers, %d failed)", songs_big, fails);
+                for (int w = 0; w < 200 && FILES("0:/PICOAMP/COVERS") < 3; w++) run_ms(50);
+            }
             read_status();
             CHECK(st[PVA_ST_STATE] == PVA_STATE_PLAYING && host_esp_open_conns() == 1, "it played all along (%d connections)", host_esp_open_conns());
             cmd(PVA_C_STOP, NULL, 0);
@@ -2126,6 +2232,153 @@ int main(int argc, char **argv)
             read_status();
             CHECK(st[PVA_ST_STATE] == PVA_STATE_STOPPED && host_esp_open_conns() == 0, "stopped at once: nothing after it");
 
+            {
+                // the MSX link: a station that is PicoAmp for Windows (its reply: X-PicoAmp: 1). Pause, next and
+                // previous go to the PC (the station plays on), a song's cover comes from the PC (not iTunes)
+                extern uint32_t host_esp_link_keys, host_esp_link_covers;
+                extern char host_esp_last_link_key[40];
+                uint32_t k0 = host_esp_link_keys, c0 = host_esp_link_covers, i1 = host_esp_itunes_asks;
+                static const char pcs[] = "http://pc.test:8765/stream.mp3\0PicoAmp on PC\0";
+                CHECK(cmd(PVA_C_PLAY_URL, pcs, sizeof pcs) == PVA_OK, "the MSX link: the PC's station plays");
+                for (int w = 0; w < 400 && host_esp_link_covers == c0; w++) { run_ms(50); read_status(); }
+                for (int w = 0; w < 100; w++) { run_ms(50); read_status(); if (st[PVA_ST_COVER_STATE] == PVA_COVER_READY) break; }
+                CHECK(host_esp_link_covers > c0 && host_esp_itunes_asks == i1 && st[PVA_ST_COVER_STATE] == PVA_COVER_READY,
+                      "the song's cover from the PC (%u asked), not iTunes (%u)", host_esp_link_covers - c0, host_esp_itunes_asks - i1);
+                CHECK(cmd(PVA_C_NEXT, NULL, 0) == PVA_OK, "N");
+                for (int w = 0; w < 60 && host_esp_link_keys == k0; w++) run_ms(50);
+                CHECK(host_esp_link_keys == k0 + 1 && !strcmp(host_esp_last_link_key, "next"), "N went to the PC (%s)", host_esp_last_link_key);
+                CHECK(cmd(PVA_C_PAUSE, NULL, 0) == PVA_OK && cmd(PVA_C_PREV, NULL, 0) == PVA_OK, "SPACE, P");
+                for (int w = 0; w < 100 && host_esp_link_keys < k0 + 3; w++) run_ms(50);
+                read_status();
+                CHECK(host_esp_link_keys == k0 + 3 && !strcmp(host_esp_last_link_key, "prev"), "pause and P went to the PC, one after the other (%u, %s)",
+                      host_esp_link_keys - k0, host_esp_last_link_key);
+                CHECK(st[PVA_ST_STATE] == PVA_STATE_PLAYING && st[PVA_ST_NET_STATE] == PVA_NET_STREAM, "the station plays on (the PC paused)");
+                // seeking (the player asks for its time + 10 s: +10 goes to the PC), shuffle and repeat
+                CHECK(st[PVA_ST_FLAGS] & PVA_F_SEEKABLE, "it can seek (the PC's song)");
+                uint16_t el = st16(PVA_ST_ELAPSED);
+                CHECK(cmd_u16(PVA_C_SEEK, (uint16_t)(el + 10)) == PVA_OK, "SEEK +10");
+                for (int w = 0; w < 60 && host_esp_link_keys < k0 + 4; w++) run_ms(50);
+                CHECK(!strncmp(host_esp_last_link_key, "seek&s=", 7) && atoi(host_esp_last_link_key + 7) >= 9 && atoi(host_esp_last_link_key + 7) <= 10,
+                      "seeking went to the PC: %s", host_esp_last_link_key);
+                CHECK(cmd_u8(PVA_C_MODE, PVA_MODE_SHUFFLE) == PVA_OK, "shuffle on");
+                for (int w = 0; w < 60 && host_esp_link_keys < k0 + 5; w++) run_ms(50);
+                read_status();
+                CHECK(!strcmp(host_esp_last_link_key, "shuffle&on=1") && (st[PVA_ST_MODE] & PVA_MODE_SHUFFLE), "shuffle went to the PC (%s), and shows here", host_esp_last_link_key);
+                CHECK(cmd_u8(PVA_C_MODE, PVA_MODE_SHUFFLE | PVA_MODE_REPEAT_ALL) == PVA_OK, "repeat on");
+                for (int w = 0; w < 60 && host_esp_link_keys < k0 + 6; w++) run_ms(50);
+                CHECK(!strcmp(host_esp_last_link_key, "repeat&on=1"), "repeat went to the PC (%s)", host_esp_last_link_key);
+                cmd_u8(PVA_C_MODE, 0);
+                for (int w = 0; w < 60 && host_esp_link_keys < k0 + 8; w++) run_ms(50);
+                // the volume and mute: the PC's (a volume pressed fast: only the newest goes)
+                read_status();
+                uint8_t vol0 = st[PVA_ST_VOLUME];
+                cmd_u8(PVA_C_VOLUME, 55);
+                cmd_u8(PVA_C_VOLUME, 50);
+                for (int w = 0; w < 60 && strncmp(host_esp_last_link_key, "vol&", 4); w++) run_ms(50);
+                run_ms(500);
+                read_status();
+                CHECK(!strcmp(host_esp_last_link_key, "vol&v=50") && st[PVA_ST_VOLUME] == 50, "the volume went to the PC (%s), shown here (%u)", host_esp_last_link_key, st[PVA_ST_VOLUME]);
+                CHECK(cmd_u8(PVA_C_MUTE, 2) == PVA_OK, "M");
+                for (int w = 0; w < 60 && strncmp(host_esp_last_link_key, "mute&", 5); w++) run_ms(50);
+                read_status();
+                CHECK(!strcmp(host_esp_last_link_key, "mute&on=1") && (st[PVA_ST_FLAGS] & PVA_F_MUTED), "mute went to the PC (%s), shown here", host_esp_last_link_key);
+                cmd_u8(PVA_C_MUTE, 2);
+                cmd_u8(PVA_C_VOLUME, vol0);
+                run_ms(500);
+                // the full screen cover: the PC's, made there at 281 x 192
+                {
+                    extern uint32_t host_esp_link_big;
+                    uint32_t b0 = host_esp_link_big;
+                    uint8_t one = 1;
+                    CHECK(cmd(PVA_C_PIC_COVER, &one, 1) == PVA_OK && reply_len == 1 && reply[0] == 0, "PIC_COVER: being made (%u)", reply_len ? reply[0] : 0xFF);
+                    int rows = 0, stp = 1;
+                    for (int w = 0; w < 400 && stp == 1; w++)
+                    {
+                        run_ms(20);
+                        uint8_t mx = 7;
+                        if (cmd(PVA_C_PIC_GET, &mx, 1) != PVA_OK) break;
+                        stp = reply[0];
+                        rows += reply[3];
+                    }
+                    CHECK(stp == 2 && rows == 192 && host_esp_link_big == b0 + 1, "the full screen cover from the PC (%d rows, state %d, %u asked)", rows, stp, host_esp_link_big - b0);
+                    cmd(PVA_C_PIC_CLOSE, NULL, 0);
+                }
+                cmd(PVA_C_STOP, NULL, 0);
+                run_ms(300);
+                {
+                    // the PC's screen (X-PicoAmp: 2): no sound here; the PC's bars, song, time and state; the keys
+                    extern bool host_esp_screen_paused;
+                    static const char scs[] = "http://pc.test:8765/screen\0PicoAmp on PC (screen)\0";
+                    uint32_t c1 = host_esp_link_covers;
+                    CHECK(cmd(PVA_C_PLAY_URL, scs, sizeof scs) == PVA_OK, "the PC's screen");
+                    run_ms(3000);
+                    read_status();
+                    uint8_t vz[256];
+                    for (int i = 0; i < 256; i++) vz[i] = rd((uint16_t)(PVA_WIN_BASE + PVA_R_VIZ + i));
+                    CHECK(st[PVA_ST_STATE] == PVA_STATE_PLAYING && !strcmp(ststr(PVA_ST_TITLE), "Song A") && !strcmp(ststr(PVA_ST_ARTIST), "Artist One")
+                          && !strcmp(ststr(PVA_ST_ALBUM), "The Album"), "its song: '%s' '%s' '%s'", ststr(PVA_ST_ARTIST), ststr(PVA_ST_TITLE), ststr(PVA_ST_ALBUM));
+                    CHECK(st16(PVA_ST_ELAPSED) >= 3 && st16(PVA_ST_ELAPSED) <= 5 && st16(PVA_ST_TOTAL) == 200 && (st[PVA_ST_FLAGS] & PVA_F_SEEKABLE),
+                          "its time: %u of %u s, seekable", st16(PVA_ST_ELAPSED), st16(PVA_ST_TOTAL));
+                    CHECK(vz[PVA_VIZ_LEVEL] == 1 && vz[PVA_VIZ_LEVEL + 23] == 24 && vz[PVA_VIZ_VU] == 20 && vz[PVA_VIZ_VU + 1] == 21,
+                          "its bars: %u .. %u, VU %u %u", vz[PVA_VIZ_LEVEL], vz[PVA_VIZ_LEVEL + 23], vz[PVA_VIZ_VU], vz[PVA_VIZ_VU + 1]);
+                    CHECK(host_esp_link_covers == c1 + 1, "its song's cover from the PC, once: when the PC made it (%u)", host_esp_link_covers - c1);
+                    {
+                        int8_t e0[PVA_EQ_BANDS], rk[PVA_EQ_BANDS] = { 5, 2, -2, 3, 5 }, now[PVA_EQ_BANDS];
+                        pva_eq_get(e0);
+                        cmd(PVA_C_EQ, (const uint8_t *)rk, sizeof rk);
+                        read_status();
+                        pva_eq_get(now);
+                        CHECK(st[PVA_ST_LINK] == 2 && !now[0] && !now[4] && (int8_t)st[PVA_ST_EQ] == 5,
+                              "the link: the EQ stays flat here, the one set is kept (link %u, %d, shown %d)", st[PVA_ST_LINK], now[0], (int8_t)st[PVA_ST_EQ]);
+                        cmd(PVA_C_EQ, (const uint8_t *)e0, sizeof e0);
+                    }
+                    CHECK(!strcmp(ststr(PVA_ST_FMT_TEXT), "SPOTIFY 48.0KHZ") && !(st[PVA_ST_FLAGS] & PVA_F_BUFFERING),
+                          "the PC's format line, not buffering ('%s')", ststr(PVA_ST_FMT_TEXT));
+                    CHECK(st[PVA_ST_VOLUME] == 70 && !(st[PVA_ST_FLAGS] & PVA_F_MUTED), "the PC's volume shown here (%u)", st[PVA_ST_VOLUME]);
+                    {
+                        // its words (LYRICS): at about 4 s the line of 3 s (two rows) is sung
+                        uint8_t la[3] = { 0, 0, 5 };
+                        CHECK(cmd(PVA_C_LYRICS, la, 3) == PVA_OK && reply_len >= 8, "LYRICS");
+                        uint16_t rows = (uint16_t)(reply[2] | reply[3] << 8), now = (uint16_t)(reply[4] | reply[5] << 8);
+                        CHECK(reply[0] == PVA_LY_SYNCED && rows == 4 && now == 1 && reply[6] == 2,
+                              "synced, 4 rows, the line of now: row %u, %u rows (state %u)", now, reply[6], reply[0]);
+                        const uint8_t *r = reply + 8;
+                        char got[200] = "";
+                        for (int i = 0; i < 5; i++) { size_t l = strlen(got); snprintf(got + l, sizeof got - l, "%.*s|", r[0], (const char *)r + 1); r += 1 + r[0]; }
+                        CHECK(!strcmp(got, "First line|Second line, a long one that|goes on|Third line||"), "its rows: %s", got);
+                        uint8_t lb[3] = { 2, 0, 0 };
+                        cmd(PVA_C_LYRICS, lb, 3);
+                        CHECK(reply_len == 8, "only the head when no rows are asked for");
+                    }
+                    uint32_t k2 = host_esp_link_keys;
+                    CHECK(cmd_u16(PVA_C_SEEK, 60) == PVA_OK, "SEEK 60");
+                    for (int w = 0; w < 60 && host_esp_link_keys == k2; w++) run_ms(50);
+                    CHECK(!strcmp(host_esp_last_link_key, "seek&to=60"), "seeking: the PC's time, so where to (%s)", host_esp_last_link_key);
+                    host_esp_screen_paused = true;
+                    run_ms(1200);
+                    read_status();
+                    CHECK(st[PVA_ST_STATE] == PVA_STATE_PAUSED, "the PC pauses: paused here too (%u)", st[PVA_ST_STATE]);
+                    CHECK(cmd(PVA_C_PAUSE, NULL, 0) == PVA_OK, "SPACE while paused");
+                    for (int w = 0; w < 60 && host_esp_link_keys == k2 + 1; w++) run_ms(50);
+                    CHECK(!strcmp(host_esp_last_link_key, "toggle"), "it goes to the PC (%s)", host_esp_last_link_key);
+                    host_esp_screen_paused = false;
+                    run_ms(9000);
+                    read_status();
+                    CHECK(st[PVA_ST_STATE] == PVA_STATE_PLAYING && !strcmp(ststr(PVA_ST_TITLE), "Song B"), "the next song: '%s'", ststr(PVA_ST_TITLE));
+                    cmd(PVA_C_STOP, NULL, 0);
+                    run_ms(300);
+                }
+                CHECK(cmd(PVA_C_PLAY_URL, a1, sizeof a1) == PVA_OK, "another station");
+                run_ms(2000);
+                uint32_t k1 = host_esp_link_keys;
+                cmd(PVA_C_PAUSE, NULL, 0);
+                run_ms(500);
+                read_status();
+                CHECK(host_esp_link_keys == k1 && st[PVA_ST_STATE] == PVA_STATE_PAUSED, "another station: its keys stay here");
+                cmd(PVA_C_STOP, NULL, 0);
+                run_ms(300);
+            }
+
             // [cover] online=off: a default picture, nothing asked
             pva_cfg_set("cover.online", "off");
             CLEAR_CARD();
@@ -2158,6 +2411,35 @@ int main(int argc, char **argv)
                 run_ms(300);
                 CHECK(cmd(PVA_C_COVER_SETUP, pal, sizeof pal) == PVA_OK, "COVER_SETUP as before");
                 CLEAR_CARD();
+            }
+
+            // how many are kept: 225 old copies in COVERS (numbers 1-225), 150 in LOGOS; [cover] keepcovers 200,
+            // keeplogos 100: the oldest go (a few a pass, in the background)
+            {
+                f_mkdir("0:/PICOAMP"); f_mkdir("0:/PICOAMP/LOGOS"); f_mkdir("0:/PICOAMP/COVERS");
+                for (int dir = 0; dir < 2; dir++)
+                    for (int k = 1; k <= (dir ? 225 : 150); k++)
+                    {
+                        char pth[48];
+                        snprintf(pth, sizeof pth, "0:/PICOAMP/%s/%08X.LGO", dir ? "COVERS" : "LOGOS", 0x10000000u + (unsigned)k);
+                        FIL fo;
+                        uint8_t h[12] = { 'P', 'V', 'L', 'G', 2, PVA_COVER_NONE, (uint8_t)k, (uint8_t)(k >> 8) };
+                        UINT bw;
+                        if (f_open(&fo, pth, FA_WRITE | FA_CREATE_ALWAYS) == FR_OK) { f_write(&fo, h, sizeof h, &bw); f_close(&fo); }
+                    }
+                CHECK(FILES("0:/PICOAMP/COVERS") == 225 && FILES("0:/PICOAMP/LOGOS") == 150, "225 covers, 150 logos on the card");
+                pva_art_recount();
+                uint32_t tp = pva_hal_millis();
+                for (int w = 0; w < 200 && (FILES("0:/PICOAMP/COVERS") > 200 || FILES("0:/PICOAMP/LOGOS") > 100); w++) run_ms(20);
+                int nc_ = FILES("0:/PICOAMP/COVERS"), nl_ = FILES("0:/PICOAMP/LOGOS");
+                CHECK(nc_ <= 200 && nc_ >= 180 && nl_ <= 100 && nl_ >= 90, "kept: %d covers, %d logos (in %lu ms)", nc_, nl_, (unsigned long)(pva_hal_millis() - tp));
+                FIL fo;
+                CHECK(f_open(&fo, "0:/PICOAMP/COVERS/10000001.LGO", FA_READ) != FR_OK && f_open(&fo, "0:/PICOAMP/COVERS/100000E1.LGO", FA_READ) == FR_OK,
+                      "the oldest went, the newest stayed");
+                f_close(&fo);
+                CLEAR_CARD();
+                pva_art_recount();
+                run_ms(200);
             }
 
             // the card read-only: asked each time, shown, not kept
@@ -2211,6 +2493,337 @@ int main(int argc, char **argv)
         host_esp_tls_ms = 1800;
         cmd(PVA_C_STOP, NULL, 0);
         run_ms(1000);
+    }
+    printf("[Sonos rooms: the search, a room as the screen, its keys]\n");
+    {
+        extern char host_esp_sonos_log[];
+        extern bool host_esp_sonos_udp, host_esp_sonos_joined;
+        extern uint32_t host_esp_sonos_asks, host_esp_lrclib_asks;
+        extern char host_esp_last_lrclib[300];
+        void host_esp_sonos_reset(void);
+        host_esp_sonos_reset();
+        #define SONOS_TOLD(what) (strstr(host_esp_sonos_log, what) != NULL)
+        #define WAIT_TOLD(what) do { for (int w = 0; w < 80 && !SONOS_TOLD(what); w++) run_ms(50); } while (0)
+        int n;
+        CHECK(cmd_str(PVA_C_DIR_OPEN, "/") == PVA_OK, "open root");
+        n = list_dir((uint16_t)(reply[0] | (reply[1] << 8)));
+        CHECK(cmd_u16(PVA_C_DIR_ENTER, 0) == PVA_OK, "Internet radio");
+        n = list_dir((uint16_t)(reply[0] | (reply[1] << 8)));
+        int so = find(n, "Sonos");
+        uint32_t a0 = host_esp_sonos_asks;
+        CHECK(so == 8 && cmd_u16(PVA_C_DIR_ENTER, (uint16_t)so) == PVA_E_BUSY, "Sonos: BUSY (the search)");
+        for (int w = 0; w < 200; w++) { run_ms(50); read_status(); if (st[PVA_ST_DIR_STATE] != PVA_DIRS_LOADING) break; }
+        CHECK(st[PVA_ST_DIR_STATE] == PVA_DIRS_DONE, "the rooms are in (state %u)", st[PVA_ST_DIR_STATE]);
+        CHECK(cmd_str(PVA_C_DIR_OPEN, "") == PVA_OK && !strcmp((char *)reply + 2, "/Internet radio/Sonos"), "'%s'", reply + 2);
+        n = list_dir((uint16_t)(reply[0] | (reply[1] << 8)));
+        for (int i = 0; i < n; i++) printf("    %d %s\n", ents[i].type, ents[i].name);
+        CHECK(n == 3 && ents[1].type == PVA_DE_URL && !strcmp(ents[1].name, "Kuche & Co + 1") && !strcmp(ents[2].name, "Living Room"),
+              "two rooms: a group by its leader's name (+ 1), a bonded speaker and a bridge left out, by name");
+        CHECK(host_esp_sonos_asks == a0 + 1 && host_esp_open_conns() == 0, "one speaker asked (SSDP found two), no connection left open");
+        CHECK(cmd_u16(PVA_C_PLAY_INDEX, 2) == PVA_OK, "play Living Room");
+        run_ms(3000);
+        read_status();
+        CHECK(st[PVA_ST_STATE] == PVA_STATE_PLAYING && st[PVA_ST_LINK] == 2 && !strcmp(ststr(PVA_ST_TITLE), "Fake Song") && !strcmp(ststr(PVA_ST_ARTIST), "Artist One")
+              && !strcmp(ststr(PVA_ST_ALBUM), "Cafe Album"), "the room's song: '%s' '%s' '%s' (link %u)", ststr(PVA_ST_ARTIST), ststr(PVA_ST_TITLE), ststr(PVA_ST_ALBUM), st[PVA_ST_LINK]);
+        CHECK(st16(PVA_ST_TOTAL) == 210 && st16(PVA_ST_ELAPSED) >= 2 && st16(PVA_ST_ELAPSED) <= 5 && (st[PVA_ST_FLAGS] & PVA_F_SEEKABLE), "its time: %u of %u s",
+              st16(PVA_ST_ELAPSED), st16(PVA_ST_TOTAL));
+        CHECK(!strcmp(ststr(PVA_ST_FMT_TEXT), "SONOS LIVING ROOM") && st[PVA_ST_VOLUME] == 30, "its name as the format line ('%s'), its volume (%u)",
+              ststr(PVA_ST_FMT_TEXT), st[PVA_ST_VOLUME]);
+        {
+            int lit = 0;
+            for (int i = 0; i < 24; i++) lit += rd((uint16_t)(PVA_WIN_BASE + PVA_R_VIZ + PVA_VIZ_LEVEL + i)) > 0;
+            CHECK(lit >= 12, "bars that move while it plays (%d lit)", lit);
+        }
+        CHECK(cmd(PVA_C_PAUSE, NULL, 0) == PVA_OK, "SPACE");
+        WAIT_TOLD("Living Room Pause");
+        run_ms(1500);
+        read_status();
+        CHECK(SONOS_TOLD("Living Room Pause") && st[PVA_ST_STATE] == PVA_STATE_PAUSED, "paused there and here (%u)", st[PVA_ST_STATE]);
+        CHECK(cmd(PVA_C_NEXT, NULL, 0) == PVA_OK, "N");
+        WAIT_TOLD("Living Room Next");
+        run_ms(1500);
+        read_status();
+        CHECK(SONOS_TOLD("Living Room Next") && !strcmp(ststr(PVA_ST_TITLE), "Fake Song 2"), "its next song: '%s'", ststr(PVA_ST_TITLE));
+        uint8_t v = 50;
+        CHECK(cmd(PVA_C_VOLUME, &v, 1) == PVA_OK, "volume 50");
+        WAIT_TOLD("SetGroupVolume 50");
+        CHECK(cmd_u16(PVA_C_SEEK, 75) == PVA_OK, "SEEK 75");
+        WAIT_TOLD("Seek 0:01:15");
+        uint8_t md = PVA_MODE_SHUFFLE;
+        CHECK(cmd(PVA_C_MODE, &md, 1) == PVA_OK, "shuffle");
+        WAIT_TOLD("SetPlayMode SHUFFLE_NOREPEAT");
+        run_ms(1500);
+        read_status();
+        CHECK(SONOS_TOLD("Living Room SetGroupVolume 50") && SONOS_TOLD("Living Room Seek 0:01:15") && SONOS_TOLD("Living Room SetPlayMode SHUFFLE_NOREPEAT")
+              && st[PVA_ST_VOLUME] == 50, "the volume, seeking and shuffle told:\n%s", host_esp_sonos_log);
+        {
+            // its words, from LRCLIB (by the song and its length; timed by the room)
+            uint8_t la[3] = { 0, 0, 3 };
+            uint32_t l0 = host_esp_lrclib_asks;
+            cmd(PVA_C_LYRICS, la, 3);
+            for (int w = 0; w < 100 && host_esp_lrclib_asks == l0; w++) { run_ms(50); cmd(PVA_C_LYRICS, la, 3); }
+            CHECK(host_esp_lrclib_asks > l0 && strstr(host_esp_last_lrclib, "Fake%20Song%202") && strstr(host_esp_last_lrclib, "duration=210"),
+                  "its words asked for (%s)", host_esp_last_lrclib);
+        }
+        // a station on a group: its song and name; no next; SPACE stops it (a station cannot pause)
+        host_esp_sonos_log[0] = 0;
+        CHECK(cmd_u16(PVA_C_PLAY_INDEX, 1) == PVA_OK, "play the group");
+        run_ms(3000);
+        read_status();
+        CHECK(!strcmp(ststr(PVA_ST_TITLE), "Radio Song & Co") && !strcmp(ststr(PVA_ST_ARTIST), "Radio Artist") && !strcmp(ststr(PVA_ST_ALBUM), "Radio Fake")
+              && st16(PVA_ST_TOTAL) == 0 && st[PVA_ST_VOLUME] == 40, "a station's song: '%s' '%s' '%s'", ststr(PVA_ST_ARTIST), ststr(PVA_ST_TITLE), ststr(PVA_ST_ALBUM));
+        cmd(PVA_C_NEXT, NULL, 0);
+        cmd(PVA_C_PAUSE, NULL, 0);
+        WAIT_TOLD(" Stop");
+        run_ms(1500);
+        read_status();
+        CHECK(SONOS_TOLD(" Stop") && !SONOS_TOLD(" Pause"), "SPACE: Stop (%s)", host_esp_sonos_log);
+        CHECK(!SONOS_TOLD("Next"), "no next for a station");
+        // a room that joined another group: followed to that group's leader
+        host_esp_sonos_joined = true;
+        static const char dr[] = "sonos://10.0.0.22:1400/RINCON_C#Dining Room\0Dining Room\0";
+        CHECK(cmd(PVA_C_PLAY_URL, dr, sizeof dr) == PVA_OK, "play Dining Room (in Living Room's group now)");
+        run_ms(5000);
+        read_status();
+        CHECK(!strcmp(ststr(PVA_ST_TITLE), "Fake Song 2") && st[PVA_ST_LINK] == 2, "the group's song: '%s'", ststr(PVA_ST_TITLE));
+        host_esp_sonos_joined = false;
+        cmd(PVA_C_STOP, NULL, 0);
+        run_ms(500);
+        // no UDP (an older ESP firmware): the speakers named in PICOAMP.INI
+        host_esp_sonos_udp = false;
+        pva_cfg_set("sonos.ip", "10.0.0.21");
+        CHECK(cmd_str(PVA_C_DIR_OPEN, "/") == PVA_OK && cmd_u16(PVA_C_DIR_ENTER, 0) == PVA_OK, "Internet radio");
+        CHECK(cmd_u16(PVA_C_DIR_ENTER, 8) == PVA_E_BUSY, "Sonos again");
+        for (int w = 0; w < 200; w++) { run_ms(50); read_status(); if (st[PVA_ST_DIR_STATE] != PVA_DIRS_LOADING) break; }
+        cmd_str(PVA_C_DIR_OPEN, "");
+        n = list_dir((uint16_t)(reply[0] | (reply[1] << 8)));
+        CHECK(st[PVA_ST_DIR_STATE] == PVA_DIRS_DONE && n == 3, "without UDP: [sonos] ip = (%d)", n);
+        pva_cfg_set("sonos.ip", "");
+        host_esp_sonos_udp = true;
+        run_ms(500);
+        CHECK(host_esp_open_conns() == 0, "no ESP connection left open");
+    }
+
+    printf("[Network: PicoAmp for Windows' music and a DLNA server, as folders; their songs with a length and seeking]\n");
+    {
+        extern uint32_t host_esp_music_ranges, host_esp_browses;
+        extern char host_esp_last_range[40], host_esp_last_browse[200];
+        int n;
+        #define WAIT_DIR() do { for (int w = 0; w < 400; w++) { run_ms(25); read_status(); if (st[PVA_ST_DIR_STATE] != PVA_DIRS_LOADING) break; } } while (0)
+        #define LIST() do { cmd_str(PVA_C_DIR_OPEN, ""); n = list_dir((uint16_t)(reply[0] | (reply[1] << 8))); } while (0)
+        pva_cfg_set("network.pc", "pc.test");
+        CHECK(cmd_str(PVA_C_DIR_OPEN, "/") == PVA_OK, "open root");
+        n = list_dir((uint16_t)(reply[0] | (reply[1] << 8)));
+        CHECK(n >= 2 && !strcmp(ents[1].name, "Network"), "Network is the second entry");
+        CHECK(cmd_u16(PVA_C_DIR_ENTER, 1) == PVA_E_BUSY, "Network: BUSY (the search)");
+        WAIT_DIR();
+        CHECK(st[PVA_ST_DIR_STATE] == PVA_DIRS_DONE, "the sources are in (state %u)", st[PVA_ST_DIR_STATE]);
+        LIST();
+        CHECK(!strcmp((char *)reply + 2, "/Network") || n > 0, "path");
+        cmd_str(PVA_C_DIR_OPEN, "");
+        CHECK(!strcmp((char *)reply + 2, "/Network"), "'%s'", reply + 2);
+        for (int i = 0; i < n; i++) printf("    %d %s\n", ents[i].type, ents[i].name);
+        CHECK(n == 3 && !strcmp(ents[1].name, "PicoAmp on the PC") && !strcmp(ents[2].name, "Home NAS") && ents[2].type == PVA_DE_DIR,
+              "the PC ([network] pc =) and the NAS (the router has no ContentDirectory): %d", n);
+        CHECK(host_esp_open_conns() == 0, "no connection left open after the search");
+
+        // the PC
+        CHECK(cmd_u16(PVA_C_DIR_ENTER, 1) == PVA_E_BUSY, "the PC: BUSY");
+        WAIT_DIR();
+        LIST();
+        cmd_str(PVA_C_DIR_OPEN, "");
+        CHECK(!strcmp((char *)reply + 2, "/Network/PicoAmp on the PC"), "'%s'", reply + 2);
+        for (int i = 0; i < n; i++) printf("    %d %s\n", ents[i].type, ents[i].name);
+        CHECK(n == 5 && !strcmp(ents[1].name, "Albums") && ents[1].type == PVA_DE_DIR && !strcmp(ents[2].name, "Cafe") && ents[2].type == PVA_DE_DIR &&
+              !strcmp(ents[3].name, "Sine") && ents[3].type == PVA_DE_MP3 && !strcmp(ents[4].name, "Tone") && ents[4].type == PVA_DE_WAV,
+              "folders first, then MP3 and WAV by name (the picture left out)");
+        CHECK(cmd_u16(PVA_C_DIR_ENTER, 1) == PVA_E_BUSY, "Albums");
+        WAIT_DIR();
+        LIST();
+        cmd_str(PVA_C_DIR_OPEN, "");
+        CHECK(!strcmp((char *)reply + 2, "/Network/PicoAmp on the PC/Albums") && n == 3 && !strcmp(ents[1].name, "Long") && !strcmp(ents[2].name, "VBR"),
+              "'%s': %d", reply + 2, n);
+        uint32_t r0 = host_esp_music_ranges;
+        CHECK(cmd_u16(PVA_C_PLAY_INDEX, 1) == PVA_OK, "play 'Long'");
+        for (int w = 0; w < 200; w++) { run_ms(25); read_status(); if (st16(PVA_ST_TOTAL)) break; }
+        run_ms(1500);
+        read_status();
+        CHECK(st[PVA_ST_STATE] == PVA_STATE_PLAYING && !strcmp(ststr(PVA_ST_TITLE), "Long One") && st16(PVA_ST_TOTAL) >= 239 && st16(PVA_ST_TOTAL) <= 241 &&
+              st16(PVA_ST_BITRATE) == 192 && (st[PVA_ST_FLAGS] & PVA_F_SEEKABLE) && !(st[PVA_ST_FLAGS] & PVA_F_STREAM),
+              "plays as a file, its ID3 tag read from the start: '%s', %u s, %u kbit/s, flags %02X", ststr(PVA_ST_TITLE), st16(PVA_ST_TOTAL), st16(PVA_ST_BITRATE), st[PVA_ST_FLAGS]);
+        CHECK(st16(PVA_ST_PL_COUNT) == 2 && st16(PVA_ST_PL_POS) == 0 && st[PVA_ST_PL_KIND] == 3, "the play list: the folder's 2 songs");
+        CHECK(host_esp_music_ranges == r0 + 1 && !strcmp(host_esp_last_range, "0-") && strstr(host_esp_last_get, "GET /music/file?path=Albums/Long.mp3 "),
+              "asked with Range from 0: %.60s", host_esp_last_get);
+        uint16_t e0 = st16(PVA_ST_ELAPSED);
+        CHECK(e0 >= 1 && e0 <= 3, "elapsed %u s", e0);
+        CHECK(cmd_u16(PVA_C_SEEK, 20) == PVA_OK, "seek to 20 s");
+        run_ms(1500);
+        read_status();
+        CHECK(st16(PVA_ST_ELAPSED) >= 20 && st16(PVA_ST_ELAPSED) <= 22 && st[PVA_ST_STATE] == PVA_STATE_PLAYING, "elapsed %u s after the seek", st16(PVA_ST_ELAPSED));
+        unsigned long from = strtoul(host_esp_last_range, NULL, 10);
+        CHECK(host_esp_music_ranges == r0 + 2 && from > 450000 && from < 520000, "fetched again from byte %lu", from);
+        CHECK(cmd_u16(PVA_C_SEEK, 237) == PVA_OK, "seek to 237 s");
+        for (int w = 0; w < 600; w++) { run_ms(25); read_status(); if (st16(PVA_ST_PL_POS) == 1) break; }
+        run_ms(1500);
+        read_status();
+        CHECK(st16(PVA_ST_PL_POS) == 1 && st[PVA_ST_STATE] == PVA_STATE_PLAYING && !strcmp(ststr(PVA_ST_TITLE), "VBR Four") && st16(PVA_ST_TOTAL) >= 14 && st16(PVA_ST_TOTAL) <= 16,
+              "at its end the next song: '%s', %u s (Xing)", ststr(PVA_ST_TITLE), st16(PVA_ST_TOTAL));
+        for (int w = 0; w < 600; w++) { run_ms(25); read_status(); if (st[PVA_ST_STATE] == PVA_STATE_STOPPED) break; }
+        CHECK(st[PVA_ST_STATE] == PVA_STATE_STOPPED, "the end of the play list: stopped");
+        // ".." twice: the PC's top, then the sources (kept: no search)
+        CHECK(cmd_u16(PVA_C_DIR_ENTER, 0) == PVA_E_BUSY, "'..': BUSY");
+        WAIT_DIR();
+        LIST();
+        CHECK(n == 5 && !strcmp(ents[3].name, "Sine"), "the PC's top again (%d)", n);
+        CHECK(cmd_u16(PVA_C_PLAY_INDEX, 4) == PVA_OK, "play 'Tone' (WAV)");
+        for (int w = 0; w < 200; w++) { run_ms(25); read_status(); if (st16(PVA_ST_TOTAL)) break; }
+        read_status();
+        CHECK(st16(PVA_ST_TOTAL) == 5 && st16(PVA_ST_RATE) == 4410 && st[PVA_ST_CHANNELS] == 2 && st[PVA_ST_FORMAT] == PVA_DE_WAV,
+              "a WAV: %u s, %u Hz, %u ch, format %u", st16(PVA_ST_TOTAL), st16(PVA_ST_RATE) * 10, st[PVA_ST_CHANNELS], st[PVA_ST_FORMAT]);
+        cmd(PVA_C_STOP, NULL, 0);
+        run_ms(300);
+        CHECK(cmd_u16(PVA_C_DIR_ENTER, 0) == PVA_OK, "'..' at the top: the sources, at once");
+        LIST();
+        CHECK(n == 3 && !strcmp(ents[2].name, "Home NAS"), "the sources (%d)", n);
+
+        // the NAS
+        CHECK(cmd_u16(PVA_C_DIR_ENTER, 2) == PVA_E_BUSY, "Home NAS: BUSY");
+        WAIT_DIR();
+        LIST();
+        cmd_str(PVA_C_DIR_OPEN, "");
+        for (int i = 0; i < n; i++) printf("    %d %s %lu\n", ents[i].type, ents[i].name, (unsigned long)ents[i].size);
+        CHECK(!strcmp((char *)reply + 2, "/Network/Home NAS") && !strcmp(host_esp_last_browse, "0 0 100"), "'%s' (Browse %s)", reply + 2, host_esp_last_browse);
+        CHECK(n == 5 && !strcmp(ents[1].name, "Music") && ents[1].type == PVA_DE_DIR && !strcmp(ents[2].name, "Cafe & Bar") && ents[2].type == PVA_DE_DIR &&
+              !strcmp(ents[3].name, "NAS Sine") && ents[3].type == PVA_DE_MP3 && ents[3].size == 126u * 1024u && !strcmp(ents[4].name, "Both") && ents[4].size == 2000u * 1024u,
+              "its folders and songs in its order (the FLAC left out, the MP3 of the one with both)");
+        CHECK(cmd_u16(PVA_C_PLAY_INDEX, 3) == PVA_OK, "play 'NAS Sine'");
+        read_status();
+        CHECK(!strcmp(ststr(PVA_ST_TITLE), "NAS Sine") && !strcmp(ststr(PVA_ST_ARTIST), "NAS Artist") && !strcmp(ststr(PVA_ST_ALBUM), "NAS Album"),
+              "at first the server's names: '%s' '%s' '%s' (the first artist)", ststr(PVA_ST_TITLE), ststr(PVA_ST_ARTIST), ststr(PVA_ST_ALBUM));
+        for (int w = 0; w < 200; w++) { run_ms(25); read_status(); if (st16(PVA_ST_TOTAL)) break; }
+        run_ms(1000);
+        read_status();
+        CHECK(st[PVA_ST_STATE] == PVA_STATE_PLAYING && !strcmp(ststr(PVA_ST_TITLE), "Sine Cafe Song") && !strcmp(ststr(PVA_ST_ARTIST), "Unit Tester") &&
+              !strcmp(ststr(PVA_ST_ALBUM), "PicoVerse Tests") && st16(PVA_ST_TOTAL) >= 19 && st16(PVA_ST_TOTAL) <= 21,
+              "its ID3 tag over the server's names: '%s' '%s' '%s', %u s", ststr(PVA_ST_TITLE), ststr(PVA_ST_ARTIST), ststr(PVA_ST_ALBUM), st16(PVA_ST_TOTAL));
+        CHECK(strstr(host_esp_last_get, "GET /MediaItems/1.mp3 ") && strstr(host_esp_last_get, "Range: bytes=0-"), "its address, with Range");
+        {
+            // the connection drops in the middle: it goes on from the byte it got to
+            extern uint32_t host_esp_drop_after;
+            uint32_t r1 = host_esp_music_ranges;
+            host_esp_drop_after = 150000;
+            CHECK(cmd_u16(PVA_C_PLAY_INDEX, 3) == PVA_OK, "play it again, the server drops at 150000 bytes");
+            run_ms(16000);
+            read_status();
+            unsigned long at = strtoul(host_esp_last_range, NULL, 10);
+            CHECK(host_esp_music_ranges == r1 + 2 && at >= 140000 && at <= 150000 && st[PVA_ST_STATE] == PVA_STATE_PLAYING &&
+                  st16(PVA_ST_ELAPSED) >= 14 && st16(PVA_ST_UNDERRUNS) == 0,
+                  "asked again from byte %lu, plays on (%u s, underruns %u)", at, st16(PVA_ST_ELAPSED), st16(PVA_ST_UNDERRUNS));
+            host_esp_drop_after = 0;
+        }
+        cmd(PVA_C_STOP, NULL, 0);
+        run_ms(300);
+        CHECK(cmd_u16(PVA_C_DIR_ENTER, 1) == PVA_E_BUSY, "Music");
+        WAIT_DIR();
+        LIST();
+        CHECK(n == 102 && !strcmp(ents[1].name, "Track 001") && !strcmp(ents[100].name, "Track 100") && !strcmp(ents[101].name, "More...") &&
+              !strcmp(host_esp_last_browse, "64 0 100"), "a page of 100 and More... (%d, %s)", n, host_esp_last_browse);
+        CHECK(cmd_u16(PVA_C_DIR_ENTER, 101) == PVA_E_BUSY, "More...");
+        WAIT_DIR();
+        LIST();
+        CHECK(n == 151 && !strcmp(ents[150].name, "Track 150") && !strcmp(host_esp_last_browse, "64 100 100"), "all 150, no More... (%d, %s)", n, host_esp_last_browse);
+        cmd_str(PVA_C_DIR_OPEN, "");
+        CHECK(!strcmp((char *)reply + 2, "/Network/Home NAS/Music"), "'%s'", reply + 2);
+        CHECK(cmd_u16(PVA_C_PLAY_INDEX, 150) == PVA_OK, "play the last one");
+        run_ms(1500);
+        read_status();
+        CHECK(st[PVA_ST_STATE] == PVA_STATE_PLAYING && strstr(host_esp_last_get, "GET /MediaItems/1.mp3?t=149 ") && st16(PVA_ST_PL_COUNT) == 150 &&
+              st16(PVA_ST_PL_POS) == ((st[PVA_ST_MODE] & PVA_MODE_SHUFFLE) ? 0 : 149),
+              "'%s', %u of %u (shuffle: it first)", ststr(PVA_ST_TITLE), st16(PVA_ST_PL_POS) + 1, st16(PVA_ST_PL_COUNT));
+        cmd(PVA_C_STOP, NULL, 0);
+        run_ms(300);
+        CHECK(cmd_u16(PVA_C_DIR_ENTER, 0) == PVA_E_BUSY, "'..'");
+        WAIT_DIR();
+        LIST();
+        CHECK(n == 5 && !strcmp(host_esp_last_browse, "0 0 100"), "the NAS's top again");
+        CHECK(cmd_u16(PVA_C_DIR_ENTER, 2) == PVA_E_BUSY, "Cafe & Bar");
+        WAIT_DIR();
+        LIST();
+        cmd_str(PVA_C_DIR_OPEN, "");
+        CHECK(n == 1 && st[PVA_ST_DIR_STATE] == PVA_DIRS_DONE && !strcmp((char *)reply + 2, "/Network/Home NAS/Cafe & Bar"), "an empty folder: '..' alone ('%s')", reply + 2);
+        CHECK(cmd_u16(PVA_C_DIR_ENTER, 0) == PVA_E_BUSY, "'..'");
+        WAIT_DIR();
+        CHECK(cmd_u16(PVA_C_DIR_ENTER, 0) == PVA_OK, "'..' at the NAS's top");
+        CHECK(cmd_u16(PVA_C_DIR_ENTER, 0) == PVA_OK, "'..' from the sources: the card's root");
+        LIST();
+        CHECK(n >= 2 && !strcmp(ents[1].name, "Network"), "root (%d)", n);
+        // no PC known, no UDP: an empty list (nothing to show)
+        pva_cfg_set("network.pc", "");
+        {
+            extern bool host_esp_sonos_udp;
+            host_esp_sonos_udp = false;
+            CHECK(cmd_u16(PVA_C_DIR_ENTER, 1) == PVA_E_BUSY, "Network without UDP and the PC");
+            WAIT_DIR();
+            LIST();
+            CHECK(st[PVA_ST_DIR_STATE] == PVA_DIRS_DONE && n == 1, "'..' alone (%d)", n);
+            host_esp_sonos_udp = true;
+            cmd_u16(PVA_C_DIR_ENTER, 0);
+        }
+        run_ms(500);
+        CHECK(host_esp_open_conns() == 0, "no ESP connection left open");
+        #undef WAIT_DIR
+        #undef LIST
+    }
+
+    printf("[lyrics of a station's song, from LRCLIB]\n");
+    {
+        extern uint32_t host_esp_lrclib_asks;
+        extern char host_esp_last_lrclib[300];
+        static const char a1[] = "http://radio.test/stream.mp3\0";
+        cmd(PVA_C_PLAY_URL, a1, sizeof a1);
+        for (int w = 0; w < 300 && !ststr(PVA_ST_ARTIST)[0]; w++) { run_ms(50); read_status(); }
+        uint8_t la[3] = { 0, 0, 8 };
+        uint32_t a0 = host_esp_lrclib_asks;
+        int lst = -1;
+        char song[64];
+        snprintf(song, sizeof song, "%s", ststr(PVA_ST_TITLE));
+        for (int w = 0; w < 200; w++)
+        {
+            cmd(PVA_C_LYRICS, la, sizeof la);
+            lst = reply[0];
+            if (lst == PVA_LY_SYNCED || lst == PVA_LY_NOT_FOUND || lst == PVA_LY_PLAIN) break;
+            run_ms(50);
+        }
+        char rows[600] = "";
+        size_t k = 8, o = 0;
+        unsigned n = reply[2] | (reply[3] << 8);
+        for (unsigned i = 0; i < 8 && i < n; i++) { uint8_t l = reply[k++]; o += (size_t)snprintf(rows + o, sizeof rows - o, "%s%.*s", i ? "|" : "", l, (char *)reply + k); k += l; }
+        char want[400];
+        snprintf(want, sizeof want, "First line of %s|Second line, a rather long one that does|not fit on one row|Cafe \"quoted\"||Last line", song);
+        CHECK(lst == PVA_LY_SYNCED && n == 6 && !strcmp(rows, want), "synced, %u rows: %s (state %d)", n, rows, lst);
+        CHECK(host_esp_lrclib_asks == a0 + 1 && strstr(host_esp_last_lrclib, "/api/search?track_name="), "one search: %s", host_esp_last_lrclib);
+        uint16_t now = (uint16_t)(reply[4] | (reply[5] << 8));
+        CHECK(now == 0xFFFF && reply[7] == 1, "joined in the song: when it began is not known (row %u, flags %u)", now, reply[7]);
+        uint8_t sy[3] = { 3, 0, 0x82 };         // row 3 ("Cafe") is sung now
+        cmd(PVA_C_LYRICS, sy, sizeof sy);
+        cmd(PVA_C_LYRICS, la, sizeof la);
+        now = (uint16_t)(reply[4] | (reply[5] << 8));
+        CHECK(now == 3 && reply[6] == 1 && reply[7] == 0, "synced by hand: row %u lit (%u), flags %u", now, reply[6], reply[7]);
+        uint8_t nu[3] = { (uint8_t)-15, 0, 0x83 };   // 1.5 s back: 2.5 s, row 1 (2.0 s, two rows)
+        cmd(PVA_C_LYRICS, nu, sizeof nu);
+        cmd(PVA_C_LYRICS, la, sizeof la);
+        now = (uint16_t)(reply[4] | (reply[5] << 8));
+        CHECK(now == 1 && reply[6] == 2 && (int8_t)reply[7] >> 1 == -3, "1.5 s back: row %u, %u lit, shown %d x 0.5 s", now, reply[6], (int8_t)reply[7] >> 1);
+        cmd(PVA_C_LYRICS, la, sizeof la);
+        CHECK(host_esp_lrclib_asks == a0 + 1, "not asked again for the same song");
+        uint8_t rt[3] = { 0, 0, 0x81 };
+        cmd(PVA_C_LYRICS, rt, sizeof rt);
+        for (int w = 0; w < 200; w++) { cmd(PVA_C_LYRICS, la, sizeof la); if (reply[0] == PVA_LY_SYNCED) break; run_ms(50); }
+        CHECK(host_esp_lrclib_asks == a0 + 2 && reply[0] == PVA_LY_SYNCED, "R: looked for again (%u asks)", host_esp_lrclib_asks - a0);
+        cmd(PVA_C_STOP, NULL, 0);
+        run_ms(500);
+        cmd(PVA_C_LYRICS, la, sizeof la);
+        CHECK(reply[0] == PVA_LY_NONE, "stopped: none (%u)", reply[0]);
     }
     CHECK(cmd(PVA_C_LOG, NULL, 0) == PVA_OK && strstr((char *)reply, "stream:"), "the log tells the story:\n%s", reply);
     run_ms(100);

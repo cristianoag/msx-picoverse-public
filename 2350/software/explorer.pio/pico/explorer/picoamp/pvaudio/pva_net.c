@@ -27,6 +27,11 @@
 // data comes for a while, the stream is opened again; the buffer keeps the
 // audio going in the meantime.
 //
+// A song from a music server (pva_net_start_file, Network in the engine): a
+// GET with "Range: bytes=<from>-" and no ICY; its length from Content-Range or
+// Content-Length. A dropped connection goes on from the byte it got to; at the
+// song's end the stream is done (pva_net_ended once the buffer is empty).
+//
 // This work is licensed under a "Creative Commons Attribution-NonCommercial-ShareAlike 4.0 International
 // License". https://creativecommons.org/licenses/by-nc-sa/4.0/
 
@@ -70,6 +75,7 @@
 
 // ---------------------------------------------------------------- ring
 static uint8_t *ring;
+static bool     sonos;              // a Sonos room plays (pva_sonos.c makes its screen's lines; no connection here)
 static uint8_t *spare;              // stream RAM after the ring (for the station directory)
 static size_t   spare_size;
 static size_t   ring_size, ring_head, ring_tail, ring_count;
@@ -101,6 +107,7 @@ static void commit_title(void);
 
 size_t pva_net_read(uint8_t *dst, size_t n)
 {
+    if (sonos) return pva_sonos_read(dst, n);
     if (n > ring_count) n = ring_count;
     size_t done = 0;
     while (done < n)
@@ -127,7 +134,7 @@ enum
     S_ABANDON,      // stopped while an answer (DNS, open) was on its way: wait for it
     S_CLEANUP       // no free ESP connection: abort leftovers, then open again
 };
-enum { AFTER_NONE, AFTER_RETRY, AFTER_REDIRECT, AFTER_FAIL, AFTER_IDLE };
+enum { AFTER_NONE, AFTER_RETRY, AFTER_REDIRECT, AFTER_FAIL, AFTER_IDLE, AFTER_DONE };
 
 static pva_net_stats_t st;
 static uint8_t  s = S_IDLE;
@@ -170,13 +177,17 @@ static char    *line;               // LINE_MAX + 1
 static size_t   line_len;
 static bool     status_seen;
 static uint32_t metaint, meta_left_audio;
+static uint8_t  picoamp;            // the station is PicoAmp for Windows (its MSX link): X-PicoAmp: 1 its sound, 2 its screen
 static uint32_t meta_len, meta_got;
 static char    *meta;               // META_KEEP + 1
 static char     station[PVA_ST_ALBUM_LEN];
 static char    *title;              // PVA_ST_TITLE_LEN + PVA_ST_ARTIST_LEN
 static char    *location;           // URL_MAX + 1
 static bool     body_playlist;      // body is a .pls / .m3u: look for the first URL
-static char    *pls;                // PLS_MAX + 1
+static char    *pls;                // PLS_MAX + 1 (a file's state, NF, before it)
+// a song from a music server (in the same piece of the arena as pls: no static RAM)
+typedef struct { bool on, done; uint32_t next, total, clen, skip; } nfile_t;
+#define NF ((nfile_t *)(void *)(pls - sizeof(nfile_t)))
 static size_t   pls_len;
 static bool     bad_format;
 
@@ -333,7 +344,15 @@ static void header_line(void)
     while (*v == ' ' || *v == '\t') v++;
     if (starts_ci(line, "location") && !line[8]) snprintf(location, URL_MAX + 1, "%s", v);
     else if (starts_ci(line, "icy-metaint") && !line[11]) metaint = (uint32_t)atol(v);
+    else if (starts_ci(line, "x-picoamp") && !line[9]) picoamp = (uint8_t)(atoi(v) == 2 ? 2 : atoi(v) > 0 ? 1 : 0);
     else if (starts_ci(line, "icy-name") && !line[8]) pva_copy_ascii(station, sizeof station, v, strlen(v));
+    else if (starts_ci(line, "content-length") && !line[14]) NF->clen = (uint32_t)strtoul(v, NULL, 10);
+    else if (starts_ci(line, "content-range") && !line[13])
+    {
+        // "bytes 1000-5999/6000"
+        const char *t = strchr(v, '/');
+        if (t && t[1] != '*') NF->total = (uint32_t)strtoul(t + 1, NULL, 10);
+    }
     else if (starts_ci(line, "content-type") && !line[12])
     {
         if (starts_ci(v, "audio/x-scpls") || starts_ci(v, "audio/x-mpegurl") || starts_ci(v, "audio/mpegurl") ||
@@ -352,6 +371,7 @@ static void header_line(void)
 
 static void headers_done(void);
 static uint8_t decided;
+static void decide(uint8_t what);
 
 static void http_feed(const uint8_t *p, size_t n)
 {
@@ -383,6 +403,20 @@ static void http_feed(const uint8_t *p, size_t n)
             n -= k;
             if (pls_len >= PLS_MAX) return;
             continue;
+        }
+        if (NF->on)
+        {
+            // a song: what a server that ignored Range sends before the byte asked for is
+            // left out; nothing past the song's end
+            size_t k = NF->skip < n ? NF->skip : n;
+            NF->skip -= (uint32_t)k;
+            p += k;
+            n -= k;
+            if (NF->total && n > NF->total - NF->next) n = NF->total - NF->next;
+            ring_audio(p, n);
+            NF->next += (uint32_t)n;
+            if (NF->total && NF->next >= NF->total) decide(AFTER_DONE);
+            return;
         }
         if (!metaint)
         {
@@ -458,6 +492,14 @@ static void headers_done(void)
         pva_log("stream: redirect to %.40s", cur);
         decide(AFTER_REDIRECT);
         return;
+    }
+    if (NF->on && st.http == 416) { NF->total = NF->next; decide(AFTER_DONE); return; }   // (nothing after the byte asked for)
+    if (NF->on && (st.http == 200 || st.http == 206))
+    {
+        if (st.http == 200) { NF->skip = NF->next; NF->total = NF->clen; }
+        else if (!NF->total && NF->clen) NF->total = NF->next + NF->clen;
+        pva_log("stream: a song, %lu bytes from %lu", (unsigned long)NF->total, (unsigned long)NF->next);
+        st.http = 200;
     }
     if (st.http != 200)
     {
@@ -535,6 +577,7 @@ static void begin_connect(void)
     status_seen = false;
     line_len = 0;
     metaint = 0;
+    picoamp = 0;
     location[0] = 0;
     body_playlist = false;
     bad_format = false;
@@ -549,13 +592,16 @@ static void begin_connect(void)
 
 static void build_request(void)
 {
+    char range[40] = "Icy-MetaData: 1\r\n";
+    if (NF->on) snprintf(range, sizeof range, "Range: bytes=%lu-\r\n", (unsigned long)NF->next);
+    NF->clen = 0;
     int n = snprintf(req, TXQ_MAX,
         "GET %s HTTP/1.0\r\n"
         "Host: %s\r\n"
         "User-Agent: PicoPlay/0.2 (MSX PicoVerse 2350)\r\n"
         "Accept: */*\r\n"
-        "Icy-MetaData: 1\r\n"
-        "Connection: close\r\n\r\n", path, host);
+        "%s"
+        "Connection: close\r\n\r\n", path, host, range);
     if (n < 0 || n >= (int)TXQ_MAX - 8) n = 0;
     req_len = (size_t)n;
     req_pos = 0;
@@ -619,6 +665,7 @@ static uint32_t last_rx_ms, state_ask_ms;
 
 static void server_closed(void)
 {
+    if (NF->on && s == S_BODY && NF->total && NF->next >= NF->total) { close_then(AFTER_DONE); return; }
     if (s == S_BODY && body_playlist) { finish_playlist(); return; }
     if (s == S_HEADERS && !ever_streamed) { fail_or_retry(PVA_NERR_CLOSED); return; }
     lost_connection(PVA_NERR_CLOSED);
@@ -834,6 +881,10 @@ void pva_net_poll(void)
                 case AFTER_FAIL:
                     release(S_FAILED);
                     return;
+                case AFTER_DONE:
+                    NF->done = true;
+                    release(S_IDLE);
+                    return;
                 default:
                     release(S_IDLE);
                     return;
@@ -896,7 +947,8 @@ bool pva_net_init(size_t keep)
     meta = pva_alloc(META_KEEP + 1);
     title = pva_alloc(PVA_ST_TITLE_LEN + PVA_ST_ARTIST_LEN);
     pending = pva_alloc(PVA_ST_TITLE_LEN + PVA_ST_ARTIST_LEN);
-    pls = pva_alloc(PLS_MAX + 1);
+    pls = pva_alloc(sizeof(nfile_t) + PLS_MAX + 1);
+    if (pls) pls += sizeof(nfile_t);
     if (!(url && cur && path && location && req && NS && line && meta && title && pending && pls)) return false;
     size_t big = 0;
     ring = pva_hal_stream_ram(&big);
@@ -938,7 +990,25 @@ static void begin_session(void)
 
 int pva_net_start(const char *u)
 {
-    if (!url || strlen(u) > URL_MAX) return PVA_E_ARGS;
+    if (!url || !pls || strlen(u) > URL_MAX) return PVA_E_ARGS;
+    if (sonos) { pva_sonos_stop(); sonos = false; }
+    NF->on = NF->done = false;
+    if (pva_sonos_url(u))
+    {
+        // a Sonos room: the MSX link's screen, made by pva_sonos.c (the old stream closes meanwhile)
+        if (!ring) return PVA_E_NOWIFI;
+        if (hal_open && s != S_IDLE && s != S_FAILED) { restart_pending = false; stop_session(); }
+        pva_net_ring_return();
+        ring_head = ring_tail = ring_count = 0;
+        snprintf(url, URL_MAX + 1, "%s", u);
+        memset(&st, 0, sizeof st);
+        station[0] = 0;
+        title[0] = 0;
+        sonos = true;
+        int r = pva_sonos_start(u);
+        if (r != PVA_OK) sonos = false;
+        return r;
+    }
     {
         // check the URL without touching the session that may still be closing
         char save_host[HOST_MAX + 1];
@@ -978,6 +1048,7 @@ int pva_net_start(const char *u)
         stop_session();
         return PVA_OK;
     }
+    pva_net_ring_return();
     ring_head = ring_tail = ring_count = 0;
     conn = 0;
     begin_session();
@@ -1028,11 +1099,35 @@ static void stop_session(void)
 void pva_net_stop(void)
 {
     restart_pending = false;
+    if (sonos) { pva_sonos_stop(); sonos = false; return; }
     stop_session();
 }
 
-bool pva_net_active(void) { return s != S_IDLE && s != S_FAILED; }
-bool pva_net_ended(void) { return s == S_FAILED && ring_count == 0; }
+bool pva_net_active(void) { return sonos || (s != S_IDLE && s != S_FAILED); }
+bool pva_net_ended(void) { return !sonos && (s == S_FAILED || (s == S_IDLE && pls && NF->on && NF->done)) && ring_count == 0; }
+
+// a song from a music server, from byte 'from' (seeking: again from another)
+int pva_net_start_file(const char *u, uint32_t from)
+{
+    int r = pva_net_start(u);
+    if (r != PVA_OK || sonos) return r;
+    NF->on = true;
+    NF->done = false;
+    NF->next = from;
+    NF->total = NF->skip = 0;
+    return PVA_OK;
+}
+uint32_t pva_net_file_total(void) { return pls && NF->on ? NF->total : 0; }
+bool     pva_net_file_done(void) { return pls && NF->on && NF->done; }
+
+// the stream ring while a Sonos room plays: its memory (the screen's lines are lent its end, as for the PC's)
+uint8_t *pva_net_sonos_mem(size_t *size)
+{
+    *size = 0;
+    if (!sonos || !ring) return NULL;
+    *size = ring_size > 8192u ? 8192u : ring_size;
+    return ring;
+}
 
 const pva_net_stats_t *pva_net_stats(void)
 {
@@ -1050,6 +1145,7 @@ const pva_net_stats_t *pva_net_stats(void)
 }
 
 const char *pva_net_station(void) { return station; }
+uint8_t pva_net_picoamp(void) { return sonos ? 2 : s != S_IDLE && s != S_FAILED ? picoamp : 0; }
 const char *pva_net_stream_title(void) { return title ? title : ""; }
 const char *pva_net_host(void) { return host; }
 const char *pva_net_url(void) { return url ? url : ""; }
@@ -1062,6 +1158,52 @@ bool pva_net_is_tls(void) { return tls; }
 bool pva_net_tls_free(void) { return !(tls && conn && s != S_IDLE && s != S_FAILED); }
 
 uint8_t *pva_net_spare(size_t *size) { *size = spare_size; return spare; }
+
+// the end of the ring, n bytes, for a stream that needs little of it (the MSX link's screen: lines, no sound),
+// or the lyrics (a file plays, or a stream that leaves room);
+// what is in the ring stays (moved to its front). Given back by pva_net_ring_return() and with the next stream.
+static size_t ring_full;            // the ring's size while a piece of it is lent (0: none is)
+
+static void reverse(size_t a, size_t b)
+{
+    while (a + 1 < b) { uint8_t t = ring[a]; ring[a] = ring[b - 1]; ring[b - 1] = t; a++; b--; }
+}
+
+void *pva_net_ring_borrow(size_t n, bool make_room)
+{
+    n = (n + 3u) & ~(size_t)3u;
+    // (a full buffer: its oldest bytes go, a moment of the stream skipped; the decoder finds its frames again)
+    if (make_room && ring && !ring_full && ring_size >= n + RING_MIN / 2u && ring_count > ring_size - n - 4096u)
+    {
+        size_t d = ring_count - (ring_size - n - 4096u);
+        ring_tail = (ring_tail + d) % ring_size;
+        ring_count -= d;
+    }
+    if (!ring || ring_full || ring_size < n + RING_MIN / 2u || ring_count > ring_size - n - 4096u) return NULL;
+    // the unread bytes to the front: the ring turned (three reversals; none to keep: not touched, a
+    // cover may be made at its start while a file plays)
+    if (ring_count)
+    {
+        reverse(0, ring_tail);
+        reverse(ring_tail, ring_size);
+        reverse(0, ring_size);
+    }
+    ring_tail = 0;
+    ring_head = ring_count;
+    ring_full = ring_size;
+    ring_size -= n;
+    uint8_t *p = ring + ring_size;
+    memset(p, 0, n);
+    return p;
+}
+
+void pva_net_ring_return(void)
+{
+    if (!ring_full) return;
+    if (ring_head < ring_tail || ring_head == ring_tail) { ring_head = ring_tail = ring_count = 0; }   // (wrapped: given up)
+    ring_size = ring_full;
+    ring_full = 0;
+}
 
 // the stream ring while no stream uses it (a file plays): n bytes of it for a moment (the covers);
 // NULL when a stream is on or there is no ring. The ring is the stream's again with the next stream.

@@ -75,13 +75,13 @@
 // Menu label for every embedded Nextor entry. The version is always shown so
 // entries stay unambiguous once other Nextor releases (e.g. 3.x) are added.
 #define NEXTOR_SUNRISE_LABEL       "Nextor Sunrise 2.1.4"
-#define NEXTOR3_SUNRISE_LABEL      "Nextor Sunrise 3.0.0"
+#define NEXTOR3_SUNRISE_LABEL      "Nextor Sunrise 3.0.1"
 
 #define NEXTOR_ROM                 ___resources_Nextor_2_1_4_SunriseIDE_MasterOnly_ROM
-#define NEXTOR3_ROM                ___resources_Nextor_3_0_0_SunriseIDE_MasterOnly_ROM
+#define NEXTOR3_ROM                ___resources_Nextor_3_0_1_SunriseIDE_MasterOnly_ROM
 
 // Menu label of the embedded PicoAmp player; it carries the upstream release.
-#define PICOAMP_LABEL              "PicoAmp 1.5 by Jzzy"
+#define PICOAMP_LABEL              "PicoAmp 1.8 by Jzzy"
 
 static const char *MAPPER_DESCRIPTIONS[] = {
     "PLA-16", "PLA-32", "KonSCC", "PLN-48", "ASC-08",

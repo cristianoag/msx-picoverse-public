@@ -8,7 +8,7 @@
 ######################################################################
 
 # Shared version (can be overridden on the command line)
-VERSION ?= v2.70
+VERSION ?= v2.71
 
 # Sub-project locations
 MSX_DIR     := msx
@@ -31,9 +31,21 @@ CMAKE_GENERATOR_FLAG := $(if $(CMAKE_GENERATOR),-G "$(CMAKE_GENERATOR)",)
 CMAKE_BUILD_TYPE ?= Release
 CMAKE_MAKE_PROGRAM_FLAG := $(if $(CMAKE_MAKE_PROGRAM),-DCMAKE_MAKE_PROGRAM="$(CMAKE_MAKE_PROGRAM)",)
 
-.PHONY: all msx pico tool openmsx clean
+# ROM database generator (downloads the latest softwaredb from Vampier's ROM DB)
+PYTHON ?= python
+ROMDB_GEN := ../tools/gen_romdb.py
 
-all: tool openmsx
+.PHONY: all msx pico tool openmsx romupdate clean
+
+# The ROM database is refreshed first (a failed download only warns and the
+# committed romdb.h is used), then the stages are built in order.
+all:
+	-"$(MAKE)" romupdate
+	"$(MAKE)" tool openmsx
+
+# Refresh the ROM mapper SHA1 database (tool/src/romdb.h)
+romupdate:
+	$(PYTHON) $(ROMDB_GEN)
 
 msx:
 	"$(MAKE)" -C $(MSX_DIR) VERSION=$(VERSION)

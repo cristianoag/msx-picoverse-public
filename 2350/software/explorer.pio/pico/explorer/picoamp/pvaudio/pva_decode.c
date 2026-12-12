@@ -47,8 +47,22 @@ void *pva_mp3_alloc(size_t size)
 static HMP3Decoder decoder;
 static uint8_t  *inbuf;
 static uint32_t  in_len, in_pos;
-static FIL      *filep;               // in the arena
-#define file (*filep)
+// the file, and a song from a music server (pva_dec_open_remote): read from the
+// stream buffer as a stream is, but with its length, its tags and seeking. Its
+// first bytes are looked at as a file's (the ID3 tag, a WAV's chunks: a window,
+// inbuf); a jump (past a big tag, a seek) asks the engine to fetch the song
+// again from that byte (pva_dec_remote_want). In the arena: no static RAM.
+enum { RP_HEAD, RP_PROBE, RP_PLAY };
+typedef struct
+{
+    FIL      fil;
+    bool     on, want, info_new, win;
+    uint8_t  phase;
+    uint32_t want_at, wpos;
+    pva_track_info_t *info;
+} dsrc_t;
+static dsrc_t   *R;
+#define file (R->fil)
 static bool      file_open, file_eof;
 static uint32_t  file_size;
 static uint32_t  audio_start;          // first byte after the ID3v2 tag
@@ -101,20 +115,90 @@ int pva_kind_from_name(const char *name)
     return 0;
 }
 
-// Latin-1 / UTF-8 to plain ASCII for the MSX font: accents are dropped.
+// Latin-1 / UTF-8 to plain ASCII for the MSX font: accents are dropped (é e, ő o, ł l, ß s ...),
+// Windows' punctuation made plain (‘’ ', “”„ ", – — -, … .), Cyrillic and Greek written with Latin
+// letters (roughly: one letter for one), emoji and other pictures left out (0). '?': none of these.
+static const char lat_a[] =                     // U+0100 - U+017F
+    "AaAaAaCcCcCcCcDdDdEeEeEeEeEeGgGgGgGgHhHhIiIiIiIiIiIiJjKkkLlLlLlLlLlNnNnNnnNnOoOoOoOoRrRrRrSsSsSsSsTtTtTtUuUuUuUuUuUuWwYyYZzZzZzs";
+static const char cyr[] =                       // U+0410 - U+044F: А .. я
+    "ABVGDEZZIJKLMNOPRSTUFHCCSS'Y'EUAabvgdezzijklmnoprstufhccss'y'eua";
+static const char grk[] =                       // U+0391 - U+03C9: Α .. ω (U+03A2: no letter)
+    "ABGDEZITIKLMNXOPR?STYFHPOiyaeiiyabgdezitiklmnxoprsstyfhpo";
+
+bool pva_msx_chars;
+
+// the MSX's international character set: codes 128-191 (0: not a letter or sign of its own here)
+static const uint16_t msx_hi[64] = {
+    0x00C7, 0x00FC, 0x00E9, 0x00E2, 0x00E4, 0x00E0, 0x00E5, 0x00E7, 0x00EA, 0x00EB, 0x00E8, 0x00EF, 0x00EE, 0x00EC, 0x00C4, 0x00C5,
+    0x00C9, 0x00E6, 0x00C6, 0x00F4, 0x00F6, 0x00F2, 0x00FB, 0x00F9, 0x00FF, 0x00D6, 0x00DC, 0x00A2, 0x00A3, 0x00A5, 0x20A7, 0x0192,
+    0x00E1, 0x00ED, 0x00F3, 0x00FA, 0x00F1, 0x00D1, 0x00AA, 0x00BA, 0x00BF, 0x2310, 0x00AC, 0x00BD, 0x00BC, 0x00A1, 0x00AB, 0x00BB,
+    0x00C3, 0x00E3, 0x0128, 0x0129, 0x00D5, 0x00F5, 0x0168, 0x0169, 0x0132, 0x0133, 0x00BE, 0, 0, 0x2030, 0x00B6, 0x00A7 };
+
+static int msx_code(uint32_t c)
+{
+    if (c < 0xA0) return -1;
+    for (int i = 0; i < 64; i++) if (msx_hi[i] == c) return 128 + i;
+    return -1;
+}
+
+static char fold_plain(uint32_t c);
+
 char pva_fold_ascii(uint32_t c)
 {
+    // (the MSX's own letters kept, as Latin-1: made its codes on the way out)
+    if (pva_msx_chars && c >= 0xC0 && c <= 0xFF && msx_code(c) >= 0) return (char)c;
+    return fold_plain(c);
+}
+
+static char fold_plain(uint32_t c)
+{
     if (c >= 0x20 && c < 0x7F) return (char)c;
-    if (c == 0xA0) return ' ';
-    if (c == 0x2022 || c == 0xB7) return '*';
-    if (c == 0x2032 || c == 0xB4) return '\'';
-    if (c == 0x200B || c == 0x200C || c == 0x200D || c == 0xFEFF || c == 0xAD) return 0;   // (zero width)
+    if (c < 0x20 || c == 0x7F) return c ? '?' : 0;
+    // Latin-1's signs
+    if (c >= 0xA0 && c < 0xC0)
+    {
+        static const char sym[] = " \0cLoY|S\0ca\"\0\0r\0o\0" "23'uP*\0" "1o\"\0\0\0\0";    // U+00A0 - U+00BF (0: left out)
+        return sym[c - 0xA0];
+    }
     static const char map[] = "AAAAAAACEEEEIIIIDNOOOOOxOUUUUYTsaaaaaaaceeeeiiiidnooooo/ouuuuyty";
     if (c >= 0xC0 && c <= 0xFF) return map[c - 0xC0];
-    if (c == 0x2018 || c == 0x2019) return '\'';
-    if (c == 0x201C || c == 0x201D) return '"';
-    if (c == 0x2013 || c == 0x2014) return '-';
-    return c ? '?' : 0;
+    if (c >= 0x100 && c < 0x180) return lat_a[c - 0x100];
+    if (c == 0x192) return 'f';
+    if (c == 0x218 || c == 0x21A) return c == 0x218 ? 'S' : 'T';         // Ș Ț
+    if (c == 0x219 || c == 0x21B) return c == 0x219 ? 's' : 't';         // ș ț
+    if (c == 0x401) return 'E';                                          // Ё
+    if (c == 0x451) return 'e';                                          // ё
+    if (c >= 0x410 && c < 0x450) return cyr[c - 0x410];
+    if (c == 0x404 || c == 0x454) return c == 0x404 ? 'E' : 'e';         // Є є
+    if (c == 0x406 || c == 0x407) return 'I';                            // І Ї
+    if (c == 0x456 || c == 0x457) return 'i';
+    if (c >= 0x391 && c <= 0x3C9) return grk[c - 0x391];
+    if (c >= 0x386 && c <= 0x38F) return "A.EII?O?YO"[c - 0x386];         // Ά .. Ώ
+    if (c >= 0x3AC && c <= 0x3B0) return "aeiiy"[c - 0x3AC];              // ά .. ΰ
+    if (c >= 0x3CA && c <= 0x3CE) return "iyoyo"[c - 0x3CA];              // ϊ .. ώ
+    if (c == 0x2022 || c == 0x2027) return '*';
+    if (c == 0x2032 || c == 0x2018 || c == 0x2019 || c == 0x201B || c == 0x2039 || c == 0x203A) return '\'';
+    if (c == 0x201A) return ',';
+    if (c == 0x201C || c == 0x201D || c == 0x201E || c == 0x201F || c == 0x2033) return '"';
+    if (c >= 0x2010 && c <= 0x2015) return '-';
+    if (c == 0x2026) return '.';
+    if (c == 0x20AC) return 'E';
+    if (c == 0x2122) return 0;
+    // (zero width, the variation selectors, emoji and pictures: left out)
+    if (c == 0x200B || c == 0x200C || c == 0x200D || c == 0x2060 || c == 0xFEFF || (c >= 0xFE00 && c <= 0xFE0F)) return 0;
+    if ((c >= 0x2190 && c <= 0x21FF) || (c >= 0x2300 && c <= 0x23FF) || (c >= 0x25A0 && c <= 0x27BF) ||
+        (c >= 0x2B00 && c <= 0x2BFF) || c >= 0x1F000) return 0;
+    if (c >= 0x2000 && c <= 0x200A) return ' ';
+    return '?';
+}
+
+// Windows-1252's 0x80 - 0x9F (a station's title as Latin-1 often is that)
+static uint32_t cp1252(uint8_t b)
+{
+    static const uint16_t w[32] = {
+        0x20AC, 0, 0x201A, 0x0192, 0x201E, 0x2026, 0x2020, 0x2021, 0x02C6, 0x2030, 0x0160, 0x2039, 0x0152, 0, 0x017D, 0,
+        0, 0x2018, 0x2019, 0x201C, 0x201D, 0x2022, 0x2013, 0x2014, 0x02DC, 0x2122, 0x0161, 0x203A, 0x0153, 0, 0x017E, 0x0178 };
+    return b >= 0x80 && b < 0xA0 ? w[b - 0x80] : b;
 }
 
 void pva_copy_ascii(char *dst, size_t size, const char *src, size_t src_len)
@@ -124,23 +208,88 @@ void pva_copy_ascii(char *dst, size_t size, const char *src, size_t src_len)
     {
         uint8_t b = (uint8_t)src[i];
         uint32_t c = b;
-        if (b >= 0xC0 && b < 0xE0 && i + 1 < src_len && ((uint8_t)src[i + 1] & 0xC0) == 0x80)
+        // UTF-8 when it is (its following bytes 10xxxxxx), else Latin-1 / Windows-1252
+        int n = b >= 0xC2 && b < 0xE0 ? 1 : b >= 0xE0 && b < 0xF0 ? 2 : b >= 0xF0 && b < 0xF5 ? 3 : 0;
+        bool ok = n && i + (size_t)n < src_len;
+        for (int k = 1; ok && k <= n; k++) ok = ((uint8_t)src[i + k] & 0xC0) == 0x80;
+        if (ok)
         {
-            c = ((uint32_t)(b & 0x1F) << 6) | ((uint8_t)src[i + 1] & 0x3F);
-            i += 2;
-        }
-        else if (b >= 0xE0 && b < 0xF0 && i + 2 < src_len)
-        {
-            c = ((uint32_t)(b & 0x0F) << 12) | ((uint32_t)((uint8_t)src[i + 1] & 0x3F) << 6) | ((uint8_t)src[i + 2] & 0x3F);
-            i += 3;
+            c = b & (n == 1 ? 0x1Fu : n == 2 ? 0x0Fu : 0x07u);
+            for (int k = 1; k <= n; k++) c = (c << 6) | ((uint8_t)src[i + k] & 0x3F);
+            i += (size_t)n + 1;
         }
         else
+        {
+            c = cp1252(b);
             i++;
+        }
         char a = pva_fold_ascii(c);
         if (a) dst[o++] = a;
     }
     while (o > 0 && dst[o - 1] == ' ') o--;
     dst[o] = 0;
+}
+
+// one character of a text: UTF-8 when it is; a byte 0xC0-0xFF on its own Latin-1 (the folding's
+// letters); 0x80-0xBF on its own an MSX code (the MSX link's text from the PC, the MSX's keyboard):
+// *msx = that code, else the code point
+static uint32_t next_char(const char *src, size_t n, size_t *i, int *msx)
+{
+    uint8_t b = (uint8_t)src[*i];
+    *msx = -1;
+    int k = b >= 0xC2 && b < 0xE0 ? 1 : b >= 0xE0 && b < 0xF0 ? 2 : b >= 0xF0 && b < 0xF5 ? 3 : 0;
+    bool ok = k && *i + (size_t)k < n;
+    for (int m = 1; ok && m <= k; m++) ok = ((uint8_t)src[*i + m] & 0xC0) == 0x80;
+    if (ok)
+    {
+        uint32_t c = b & (k == 1 ? 0x1Fu : k == 2 ? 0x0Fu : 0x07u);
+        for (int m = 1; m <= k; m++) c = (c << 6) | ((uint8_t)src[*i + m] & 0x3F);
+        *i += (size_t)k + 1;
+        return c;
+    }
+    (*i)++;
+    if (b >= 0x80 && b < 0xC0) { *msx = b; return msx_hi[b - 128] ? msx_hi[b - 128] : '?'; }
+    return b;
+}
+
+size_t pva_to_msx(char *dst, size_t size, const char *src, size_t n)
+{
+    size_t o = 0;
+    for (size_t i = 0; i < n && src[i] && o + 1 < size; )
+    {
+        int m;
+        uint32_t c = next_char(src, n, &i, &m);
+        if (!pva_msx_chars) m = -1;                 // (plain letters: the link's codes too)
+        else if (m < 0) m = msx_code(c);
+        char a = m >= 0 ? (char)m : fold_plain(c);
+        if (a) dst[o++] = a;
+    }
+    dst[o] = 0;
+    return o;
+}
+
+size_t pva_to_utf8(char *dst, size_t size, const char *src)
+{
+    size_t o = 0, n = strlen(src);
+    for (size_t i = 0; i < n && o + 1 < size; )
+    {
+        size_t at = i;
+        int m;
+        uint32_t c = next_char(src, n, &i, &m);
+        if (m < 0 && i - at > 1)
+        {
+            // (UTF-8 already: as it is)
+            if (o + (i - at) >= size) break;
+            memcpy(dst + o, src + at, i - at);
+            o += i - at;
+            continue;
+        }
+        if (c < 0x80) dst[o++] = (char)c;
+        else if (c < 0x800) { if (o + 2 >= size) break; dst[o++] = (char)(0xC0 | c >> 6); dst[o++] = (char)(0x80 | (c & 63)); }
+        else { if (o + 3 >= size) break; dst[o++] = (char)(0xE0 | c >> 12); dst[o++] = (char)(0x80 | ((c >> 6) & 63)); dst[o++] = (char)(0x80 | (c & 63)); }
+    }
+    dst[o] = 0;
+    return o;
 }
 
 // ID3v2 text frame body (encoding byte + text) to ASCII
@@ -172,13 +321,27 @@ static void id3_text(char *dst, size_t size, const uint8_t *p, uint32_t len)
         size_t o = 0;
         for (uint32_t i = 0; i < len && p[i] && o + 1 < size; i++)
         {
-            char a = pva_fold_ascii(p[i]);
+            char a = pva_fold_ascii(cp1252(p[i]));
             if (a) dst[o++] = a;
         }
         while (o > 0 && dst[o - 1] == ' ') o--;
         dst[o] = 0;
     }
 }
+
+// the file's bytes, or the window of a song from a music server (its first bytes, in inbuf)
+static FRESULT s_read(void *b, UINT n, UINT *br)
+{
+    if (!R->win) return f_read(&file, b, n, br);
+    uint32_t k = R->wpos < in_len ? in_len - R->wpos : 0;
+    if (k > n) k = n;
+    memcpy(b, inbuf + R->wpos, k);
+    R->wpos += k;
+    *br = (UINT)k;
+    return FR_OK;
+}
+static FRESULT s_seek(uint32_t p) { if (!R->win) return f_lseek(&file, p); R->wpos = p; return FR_OK; }
+static uint32_t s_tell(void) { return R->win ? R->wpos : (uint32_t)f_tell(&file); }
 
 // An attached picture (APIC): encoding, MIME type 0, picture type, description 0 (00 in UTF-16), the
 // image. Only JPEG (the cover's decoder); the front cover (type 3) before any other.
@@ -187,7 +350,7 @@ static void apic(pva_track_info_t *info, uint32_t at, uint32_t size)
     uint8_t h[160];
     UINT br;
     uint32_t n = size < sizeof h ? size : sizeof h;
-    if (n < 16 || f_read(&file, h, n, &br) != FR_OK || br != n) return;
+    if (n < 16 || s_read(h, n, &br) != FR_OK || br != n) return;
     uint32_t i = 1;
     const char *mime = (const char *)h + 1;
     while (i < n && h[i]) i++;
@@ -214,7 +377,7 @@ static void parse_id3v2(pva_track_info_t *info, uint32_t tag_size, uint8_t ver, 
     {
         uint8_t eh[4];
         UINT br;
-        if (f_lseek(&file, 10) != FR_OK || f_read(&file, eh, 4, &br) != FR_OK || br != 4) return;
+        if (s_seek(10) != FR_OK || s_read(eh, 4, &br) != FR_OK || br != 4) return;
         uint32_t es = (ver == 4) ? syncsafe(eh) : rd32be(eh) + 4;
         pos += es;
     }
@@ -222,7 +385,7 @@ static void parse_id3v2(pva_track_info_t *info, uint32_t tag_size, uint8_t ver, 
     {
         uint8_t fh[10];
         UINT br;
-        if (f_lseek(&file, pos) != FR_OK || f_read(&file, fh, 10, &br) != FR_OK || br != 10) return;
+        if (s_seek(pos) != FR_OK || s_read(fh, 10, &br) != FR_OK || br != 10) return;
         if (fh[0] == 0) return;             // padding
         uint32_t fs = (ver == 4) ? syncsafe(fh + 4) : rd32be(fh + 4);
         if (fs == 0 || pos + 10 + fs > 10 + tag_size) return;
@@ -237,7 +400,7 @@ static void parse_id3v2(pva_track_info_t *info, uint32_t tag_size, uint8_t ver, 
         {
             uint8_t body[200];
             uint32_t n = fs < sizeof body ? fs : sizeof body;
-            if (f_read(&file, body, n, &br) == FR_OK && br == n)
+            if (s_read(body, n, &br) == FR_OK && br == n)
             {
                 id3_text(dst, dsz, body, n);
                 if (dst == info->title && dst[0]) info->tagged = true;
@@ -293,8 +456,10 @@ static void refill(void)
     {
         if ((in_len - in_pos) >= INBUF_SIZE / 2u) return;
         compact_input();
+        if (R->want) return;            // (the song comes again from another byte)
         in_len += (uint32_t)pva_net_read(inbuf + in_len, INBUF_SIZE - in_len);
-        if (pva_net_ended() && in_len == in_pos) file_eof = true;
+        // (a song: what is left is all there is)
+        if (pva_net_ended() && (in_len == in_pos || R->on)) file_eof = true;
         return;
     }
     if (!file_open || file_eof || (in_len - in_pos) >= INBUF_SIZE / 2u)
@@ -394,7 +559,7 @@ static int produce_mp3(void)
             refill();
             avail = in_len - in_pos;
             // a stream decodes only whole frames (the largest is 1441 bytes)
-            if (stream && avail < 1800u) return pva_net_ended() ? -1 : 0;
+            if (stream && avail < 1800u && !file_eof) return pva_net_ended() ? -1 : 0;
         }
         unsigned char *p = inbuf + in_pos;
         int left = (int)avail;
@@ -433,18 +598,18 @@ static bool open_wav(pva_track_info_t *info)
 {
     uint8_t h[12];
     UINT br;
-    if (f_read(&file, h, 12, &br) != FR_OK || br != 12 || memcmp(h, "RIFF", 4) || memcmp(h + 8, "WAVE", 4))
+    if (s_read(h, 12, &br) != FR_OK || br != 12 || memcmp(h, "RIFF", 4) || memcmp(h + 8, "WAVE", 4))
         return false;
     bool have_fmt = false;
     for (int guard = 0; guard < 32; guard++)
     {
         uint8_t ch[8];
-        if (f_read(&file, ch, 8, &br) != FR_OK || br != 8) return false;
+        if (s_read(ch, 8, &br) != FR_OK || br != 8) return false;
         uint32_t size = rd32le(ch + 4);
         if (!memcmp(ch, "fmt ", 4))
         {
             uint8_t fmt[16];
-            if (size < 16 || f_read(&file, fmt, 16, &br) != FR_OK || br != 16) return false;
+            if (size < 16 || s_read(fmt, 16, &br) != FR_OK || br != 16) return false;
             uint16_t tag = rd16le(fmt);
             wav_channels = rd16le(fmt + 2);
             rate = rd32le(fmt + 4);
@@ -453,12 +618,12 @@ static bool open_wav(pva_track_info_t *info)
                 (wav_bits != 8 && wav_bits != 16) || rate < 8000 || rate > 48000)
                 return false;
             have_fmt = true;
-            if (f_lseek(&file, f_tell(&file) + (size - 16u) + (size & 1u)) != FR_OK) return false;
+            if (s_seek(s_tell() + (size - 16u) + (size & 1u)) != FR_OK) return false;
         }
         else if (!memcmp(ch, "data", 4))
         {
             if (!have_fmt) return false;
-            wav_data_start = (uint32_t)f_tell(&file);
+            wav_data_start = s_tell();
             wav_data_size = size;
             if (wav_data_start + wav_data_size > file_size) wav_data_size = file_size - wav_data_start;
             wav_remaining = wav_data_size;
@@ -470,7 +635,7 @@ static bool open_wav(pva_track_info_t *info)
             info->seekable = true;
             return true;
         }
-        else if (f_lseek(&file, f_tell(&file) + size + (size & 1u)) != FR_OK)
+        else if (s_seek(s_tell() + size + (size & 1u)) != FR_OK)
             return false;
     }
     return false;
@@ -486,7 +651,19 @@ static int produce_wav(uint32_t max_frames)
     if (bytes > PVA_READ_CHUNK) bytes = PVA_READ_CHUNK - (PVA_READ_CHUNK % bpf);
     UINT br = 0;
     FRESULT fr = FR_OK;
-    if (bytes == 0 || (fr = f_read(&file, inbuf, bytes, &br)) != FR_OK || br < bpf)
+    const uint8_t *src = inbuf;
+    if (stream)
+    {
+        // a song from a music server: from the buffer, whole frames
+        refill();
+        uint32_t avail = in_len - in_pos;
+        if (bytes > avail - avail % bpf) bytes = avail - avail % bpf;
+        if (bytes < bpf) return file_eof ? -1 : 0;
+        src = inbuf + in_pos;
+        in_pos += bytes;
+        br = (UINT)bytes;
+    }
+    else if (bytes == 0 || (fr = f_read(&file, inbuf, bytes, &br)) != FR_OK || br < bpf)
     {
         if (fr != FR_OK) { last_fr = (uint8_t)fr; pva_log("wav read error %d", (int)fr); }
         return -1;
@@ -495,7 +672,7 @@ static int produce_wav(uint32_t max_frames)
     frames = br / bpf;
     for (uint32_t i = 0; i < frames; i++)
     {
-        const uint8_t *s = inbuf + i * bpf;
+        const uint8_t *s = src + i * bpf;
         int16_t l, r;
         if (wav_bits == 16)
         {
@@ -582,16 +759,17 @@ bool pva_dec_init(void)
 #endif
     inbuf = pva_alloc(INBUF_SIZE);
     mp3_pool = pva_alloc(MP3_POOL_SIZE);
-    filep = pva_alloc(sizeof(FIL));
+    R = pva_alloc(sizeof *R);
     pcm = pva_alloc(MAX_FRAME_SAMPLES * 2u * sizeof(int16_t));
     pva_dec_set_volume(80);
-    return inbuf && mp3_pool && filep && pcm;
+    return inbuf && mp3_pool && R && pcm;
 }
 
 void pva_dec_close(void)
 {
     close_file();
     stream = false;
+    if (R) R->on = R->want = R->win = false;
     format = 0;
     vu_l = vu_r = 0;
 }
@@ -676,7 +854,110 @@ int pva_dec_open_stream(pva_track_info_t *info)
     return PVA_OK;
 }
 
-bool pva_dec_is_stream(void) { return stream; }
+bool pva_dec_is_stream(void) { return stream && !(R && R->on); }
+bool pva_dec_is_remote(void) { return R && R->on; }
+
+// a song from a music server: its bytes from the stream buffer (pva_net_start_file); the
+// tags, the length and the format come with its first bytes (pva_dec_take_info)
+int pva_dec_open_remote(pva_track_info_t *info)
+{
+    int r = pva_dec_open_stream(info);
+    if (r != PVA_OK) return r;
+    info->format = PVA_DE_MP3;
+    R->on = true;
+    R->want = R->info_new = R->win = false;
+    R->phase = RP_HEAD;
+    R->info = info;
+    return PVA_OK;
+}
+
+// the song is to come again from this byte (a jump past a big tag, a seek): true once
+bool pva_dec_remote_want(uint32_t *at)
+{
+    if (!R || !R->on || !R->want) return false;
+    *at = R->want_at;
+    R->want = false;
+    return true;
+}
+
+// its tags, length and format are known now: true once
+bool pva_dec_take_info(void)
+{
+    if (!R || !R->info_new) return false;
+    R->info_new = false;
+    return true;
+}
+
+static void r_jump(uint32_t at)
+{
+    R->want = true;
+    R->want_at = at;
+    in_len = in_pos = 0;
+    file_eof = false;
+}
+
+// 1: the song plays; 0: its first bytes are not in yet; -1: not a song this plays
+static int remote_head(void)
+{
+    pva_track_info_t *info = R->info;
+    if (R->want) return 0;
+    if (R->phase == RP_HEAD)
+    {
+        if (in_len < INBUF_SIZE) in_len += (uint32_t)pva_net_read(inbuf + in_len, INBUF_SIZE - in_len);
+        uint32_t total = pva_net_file_total();
+        bool ended = pva_net_ended();
+        if (in_len < INBUF_SIZE && !(total && in_len >= total) && !ended) return 0;
+        if (in_len < 16u) return -1;
+        file_size = total ? total : in_len;
+        in_pos = 0;
+        audio_start = audio_end = 0;
+        if (!memcmp(inbuf, "RIFF", 4))
+        {
+            R->win = true;
+            R->wpos = 0;
+            bool ok = open_wav(info);
+            R->win = false;
+            if (!ok) return -1;
+            format = PVA_DE_WAV;
+            info->format = PVA_DE_WAV;
+            if (wav_data_start < in_len) in_pos = wav_data_start;
+            else r_jump(wav_data_start);
+            R->phase = RP_PLAY;
+            R->info_new = true;
+            return R->want ? 0 : 1;
+        }
+        const uint8_t *h = inbuf;
+        if (!memcmp(h, "ID3", 3) && h[3] >= 2 && h[3] <= 4)
+        {
+            uint32_t size = syncsafe(h + 6);
+            audio_start = 10u + size + ((h[5] & 0x10) ? 10u : 0u);
+            if (h[3] >= 3)
+            {
+                R->win = true;
+                parse_id3v2(info, size, h[3], h[5]);
+                R->win = false;
+            }
+            info->pic_pos = info->pic_len = 0;       // (a cover in the tag: not from here)
+            if (audio_start >= file_size) audio_start = 0;
+        }
+        if (audio_start <= in_len) in_pos = audio_start;
+        else r_jump(audio_start);
+        R->phase = RP_PROBE;
+        if (R->want) return 0;
+    }
+    if (R->phase == RP_PROBE)
+    {
+        refill();
+        if (in_len - in_pos < INBUF_SIZE / 2u && !file_eof) return 0;
+        mp3_probe(info);
+        if (info->sample_rate == 0) return -1;
+        rate = info->sample_rate;
+        info->format = PVA_DE_MP3;
+        R->phase = RP_PLAY;
+        R->info_new = true;
+    }
+    return 1;
+}
 
 void pva_dec_frame_info(pva_track_info_t *info)
 {
@@ -689,6 +970,11 @@ void pva_dec_frame_info(pva_track_info_t *info)
 int pva_dec_step(void)
 {
     if (!format) return -1;
+    if (R->on && R->phase != RP_PLAY)
+    {
+        int h = remote_head();
+        if (h <= 0) return h;
+    }
     uint32_t max_frames = 0;
     int16_t *out = pva_hal_audio_acquire(&max_frames);
     if (!out) return 0;
@@ -709,9 +995,14 @@ uint32_t pva_dec_elapsed(void)
     return seek_base_s + (rate ? (uint32_t)(samples_out / rate) : 0u);
 }
 
+uint32_t pva_dec_elapsed_ms(void)
+{
+    return seek_base_s * 1000u + (rate ? (uint32_t)((uint64_t)samples_out * 1000u / rate) : 0u);
+}
+
 int pva_dec_seek(uint32_t seconds)
 {
-    if (!format || !file_open || stream) return PVA_E_STATE;
+    if (!format || (R->on ? R->phase != RP_PLAY : (!file_open || stream))) return PVA_E_STATE;
     if (total_s && seconds >= total_s) seconds = total_s ? total_s - 1u : 0u;
     uint32_t target;
     if (format == PVA_DE_WAV)
@@ -741,8 +1032,12 @@ int pva_dec_seek(uint32_t seconds)
             off = (uint32_t)(((uint64_t)seconds * bytes) / total_s);
         target = audio_start + off;
     }
-    FRESULT fr = f_lseek(&file, target);
-    if (fr != FR_OK) { last_fr = (uint8_t)fr; return PVA_E_IO; }
+    if (R->on) { R->want = true; R->want_at = target; }      // (the engine fetches it from there)
+    else
+    {
+        FRESULT fr = f_lseek(&file, target);
+        if (fr != FR_OK) { last_fr = (uint8_t)fr; return PVA_E_IO; }
+    }
     in_len = in_pos = 0;
     file_eof = false;
     if (format == PVA_DE_MP3) reset_decoder();

@@ -1,6 +1,6 @@
 # PicoVerse 2040 MultiROM for openMSX
 
-Run a PicoVerse 2040 MultiROM UF2 in [openMSX](https://openmsx.org/) as if the cartridge were plugged into the emulated MSX. You point openMSX at the same `.uf2` file you would flash to the Pico. The MSX then boots the PicoVerse menu and shows every entry in that UF2: your ROMs, plus the Nextor Sunrise IDE entries if the UF2 was built with `-s` or `-m` (Nextor 2.1.4), or `-s3` or `-m3` (Nextor 3.0.0).
+Run a PicoVerse 2040 MultiROM UF2 in [openMSX](https://openmsx.org/) as if the cartridge were plugged into the emulated MSX. You point openMSX at the same `.uf2` file you would flash to the Pico. The MSX then boots the PicoVerse menu and shows every entry in that UF2: your ROMs, plus the Nextor Sunrise IDE entries if the UF2 was built with `-s` or `-m` (Nextor 2.1.4), or `-s3` or `-m3` (Nextor 3.0.1).
 
 The Raspberry Pi Pico is not emulated. An openMSX Tcl script does the Pico firmware's job instead, and a normal openMSX extension makes the cartridge appear in the openMSX menus. You don't need to change or rebuild openMSX.
 
@@ -125,7 +125,7 @@ These are normal openMSX settings. Change them in the console (for example `set 
 
 openMSX only loads extensions from its `extensions` folders. When you boot a Nextor entry, the script therefore writes a standard openMSX extension to `share/extensions/PicoVerse2040_Nextor*/hardwareconfig.xml` in the user directory and inserts it into the PicoVerse slot:
 
-- **Sunrise IDE** entries (`-s`, `-s3`): a `SunriseIDE` device that uses the Nextor ROM taken from the UF2 for that entry (Nextor 2.1.4 or 3.0.0 Beta 2).
+- **Sunrise IDE** entries (`-s`, `-s3`): a `SunriseIDE` device that uses the Nextor ROM taken from the UF2 for that entry (Nextor 2.1.4 or 3.0.1).
 - **Sunrise IDE + 192KB Mapper** entries (`-m`, `-m3`): the slot is expanded, like `loadrom_sunrise_mapper()` does. Sub-slot 0 holds the `SunriseIDE` device and sub-slot 1 a 192KB `MemoryMapper`.
 
 The USB thumb drive becomes the IDE master hard disk image, which is the `-hd` option or the `picoverse2040_hd` setting. If the image doesn't exist, openMSX creates a blank 100MB one. Partition and format it with `CALL FDISK` from Nextor BASIC, then copy the Nextor system files onto it, the same as a thumb drive. See [the MultiROM manual](../../../../docs/msx-picoverse-2040-multirom-tool-manual.en-us.md#using-nextor-with-the-picoverse-2040-cartridge). You can also point `-hd` at an existing disk image.

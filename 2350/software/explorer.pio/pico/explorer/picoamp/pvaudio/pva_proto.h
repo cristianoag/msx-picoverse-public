@@ -40,7 +40,7 @@
 
 #define PVA_API_VERSION     1
 #define PVA_FW_MAJOR        0
-#define PVA_FW_MINOR        17
+#define PVA_FW_MINOR        21      // 0.21: Network (PicoAmp for Windows' music and DLNA media servers as folders, their songs with a length and seeking); 0.20: PVA_C_CHARSET (accented letters for the MSX's font); 0.19: Sonos rooms (Internet radio/Sonos: a room as the MSX link's screen and remote); 0.18: the MSX link
 
 #define PVA_WIN_BASE        0x4000u
 #define PVA_WIN_SIZE        0x1000u
@@ -204,6 +204,22 @@
 #define PVA_C_PIC_CLOSE     0x57    // the pictures' memory back to the covers
 #define PVA_C_PIC_COVER     0x58    // args: u8 1 = again. The cover that shows, made for SCREEN 8 as PIC_SHOW (its rows: PIC_GET; then PIC_CLOSE).
                                     // reply: u8 0 it is being made, 1 it is the one made last, 2 there is none
+#define PVA_C_CHARSET       0x5A    // args: u8 0 plain ASCII (the start; accents dropped), 1 the MSX's international
+                                    // character set: é ü ñ Ä Ö ... as the MSX's codes 128-191 (CP437's up to 175,
+                                    // then Ã ã Õ õ at 176, 177, 180, 181), in the status, the lists and every
+                                    // text reply; the rest still plain letters (engine 0.20)
+#define PVA_C_LYRICS        0x59    // args: u16 first row, u8 rows (20 at most; 0: only the head). The words of what the PC
+                                    // plays (the MSX link's screen, engine 0.18; the PC wraps them to 40 characters):
+                                    // reply: u8 PVA_LY_xxx, u8 gen (+1 when they change), u16 rows, u16 the row of now
+                                    // (the first row of the line sung now; not synced: where the song is; FFFFh none),
+                                    // u8 rows of the line sung now (0: none lit), u8 0, then per row u8 length, its text
+                                    // (in the MSX's character set)
+#define PVA_LY_NONE          0      // nothing plays from the PC
+#define PVA_LY_LOOKING       1
+#define PVA_LY_SYNCED        2
+#define PVA_LY_PLAIN         3
+#define PVA_LY_INSTRUMENTAL  4
+#define PVA_LY_NOT_FOUND     5
 #define PVA_PIC_E_OPEN       1
 #define PVA_PIC_E_FORMAT     2      // not a JPEG it reads (or broken)
 #define PVA_PIC_E_PROGRESSIVE 3     // a progressive JPEG (TJpgDec reads baseline ones)
@@ -291,7 +307,7 @@
 #define PVA_ST_ARTIST_LEN   40
 #define PVA_ST_ALBUM_LEN    40
 #define PVA_ST_FORMAT       160     // u8  PVA_DE_MP3 / PVA_DE_WAV of the track
-#define PVA_ST_PL_KIND      161     // u8  0 = folder, 1 = M3U play list, 2 = URL
+#define PVA_ST_PL_KIND      161     // u8  0 = folder, 1 = M3U play list, 2 = URL, 3 = a folder of Network (its songs)
 // streams (all 0 when no stream plays)
 #define PVA_ST_NET_STATE    162     // u8  PVA_NET_xxx
 #define PVA_ST_BUF_PCT      163     // u8  stream buffer fill, 0..100
@@ -313,6 +329,9 @@
 #define PVA_ST_COVER_GEN    185     // u8  +1 when the cover changes (engine 0.14)
 #define PVA_ST_COVER_STATE  186     // u8  PVA_COVER_xxx
 #define PVA_ST_PIC_SAVER    187     // u8  the screensaver after this many minutes ([pictures] saver; 0 off; engine 0.17)
+#define PVA_ST_FMT_TEXT     188     // char[22] the MSX link's screen mode: the PC's format line ("SPOTIFY 48.0KHZ"), else ""
+#define PVA_ST_FMT_TEXT_LEN 22
+#define PVA_ST_LINK         210     // u8  the MSX link plays: 1 the PC's sound, 2 its screen (0 not); the EQ and balance are the PC's then
 #define PVA_EQ_BANDS        5
 #define PVA_EQ_MAX_DB       12
 

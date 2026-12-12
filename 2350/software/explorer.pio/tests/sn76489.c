@@ -214,8 +214,40 @@ static void test_franky(void) {
     puts("PASS: Franky aliases, VGMPlay counter probe, stereo mix, queue wrap and explicit overflow counter");
 }
 
+static void test_psg_volume_pcm(void) {
+    // Digitized speech: tone and noise disabled, period 0, volume register streamed.
+    static PSG psg;
+    memset(&psg, 0, sizeof(psg));
+    psg.rate = PSG_SAMPLE_RATE;
+    PSG_setVolumeMode(&psg, 2);
+    PSG_setClock(&psg, PSG_CLOCK);
+    PSG_setQuality(&psg, 1);
+    PSG_reset(&psg);
+    PSG_writeReg(&psg, 7, 0x3F);
+    int16_t level[16];
+    for (unsigned volume = 0; volume < 16; ++volume) {
+        PSG_writeReg(&psg, 8, volume);
+        int16_t sample = 0;
+        for (unsigned i = 0; i < 16; ++i) sample = PSG_calc(&psg);
+        level[volume] = sample;
+    }
+    for (unsigned volume = 3; volume < 16; ++volume) assert(level[volume] > level[volume - 1]);
+    assert(level[15] > 0);
+
+    // A tone above Nyquist still follows the volume register instead of freezing.
+    PSG_writeReg(&psg, 7, 0x38);
+    int16_t quiet = 0, loud = 0;
+    PSG_writeReg(&psg, 8, 4);
+    for (unsigned i = 0; i < 16; ++i) quiet = PSG_calc(&psg);
+    PSG_writeReg(&psg, 8, 15);
+    for (unsigned i = 0; i < 16; ++i) loud = PSG_calc(&psg);
+    assert(loud > quiet);
+    puts("PASS: PSG volume-register PCM reaches the output with tone disabled at period 0");
+}
+
 int main(void) {
     assert(sizeof(sn76489_t) + sizeof(sn76489_bus_t) <= sizeof(PSG));
+    test_psg_volume_pcm();
     test_registers_and_frequency();
     test_noise();
     test_edge_cases();

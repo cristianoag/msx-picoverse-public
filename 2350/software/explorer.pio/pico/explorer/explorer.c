@@ -85,6 +85,31 @@
 #define MONITOR_ADDR    (0xBF7F)    // ROM select register just below the menu control window
 #define CACHE_SIZE      (256u * 1024u)     // 256KB cache size for ROM data
 
+// System clock and the QMI timings that follow it. 300 MHz is what the dedicated
+// OPL4 and MSX-AUDIO firmwares run at; flash (QMI M0) and PSRAM (QMI M1) keep the
+// same absolute speed as at 210 MHz by moving their dividers 2 -> 3 (about 100 MHz),
+// with PSRAM RXDELAY, MAX_SELECT and MIN_DESELECT scaled to the faster system clock.
+// Set EXPLORER_SYS_CLOCK_KHZ to 210000 to go back to the old timings. The MSX bus PIO
+// delays (msx_bus.pio) are written for 300 MHz; they must be rescaled with it.
+#ifndef EXPLORER_SYS_CLOCK_KHZ
+#define EXPLORER_SYS_CLOCK_KHZ 300000u
+#endif
+#if EXPLORER_SYS_CLOCK_KHZ == 300000u
+#define EXPLORER_QMI_M0_TIMING        0x40000203u
+#define EXPLORER_PSRAM_CLKDIV         3u
+#define EXPLORER_PSRAM_RXDELAY        3u
+#define EXPLORER_PSRAM_MAX_SELECT     37u
+#define EXPLORER_PSRAM_MIN_DESELECT   7u
+#elif EXPLORER_SYS_CLOCK_KHZ == 210000u
+#define EXPLORER_QMI_M0_TIMING        0x40000202u
+#define EXPLORER_PSRAM_CLKDIV         2u
+#define EXPLORER_PSRAM_RXDELAY        2u
+#define EXPLORER_PSRAM_MAX_SELECT     26u
+#define EXPLORER_PSRAM_MIN_DESELECT   5u
+#else
+#error "EXPLORER_SYS_CLOCK_KHZ must be 210000 or 300000 (QMI and PIO timings are tuned for those)"
+#endif
+
 #define SOURCE_SD_FLAG  0x80 // Flag in the mapper byte indicating the ROM is on SD
 #define FOLDER_FLAG     0x40 // Flag in the mapper byte indicating the record is a folder
 #define MP3_FLAG        0x20 // Flag in the mapper byte indicating the record is an MP3 file
@@ -989,10 +1014,11 @@ static char pico_chip_id[CTRL_CHIP_ID_SIZE] = "0000000000000000";
 static bool wavegame_active = false;
 static bool wavegame_psg_mirror_active = false;
 static char wavegame_dir[SD_PATH_MAX];
-static bool wavegame_defer_next = false;
-static bool wavegame_deferred_valid = false;
-static uint8_t wavegame_deferred_data = 0;
-
+static bool wavegame_effect_next = false;       // 0xD1 prefix: the next command targets the effects stream
+static int8_t wavegame_defer_stream = -1;        // stream whose next command waits for the current one to end
+static bool wavegame_deferred_valid[2];
+static uint8_t wavegame_deferred_data[2];
+static uint8_t wavegame_detect_step = 0;         // WaveGame V2 handshake: 0 idle, 1 signature, 2 version, 3 status
 static uint8_t fh_page_index = 0;
 static uint8_t fh_status = FH_STATUS_READY;
 static uint8_t fh_result = 0;
@@ -1141,11 +1167,35 @@ static bool main_psg_core1_services_io = true;
 // here without taking main_psg_lock so it can never stall and drop the mapper
 // segment-register writes (0xFC-0xFF) that share the lossy I/O capture FIFO.
 // core1 drains the ring and applies the PSG writes while producing audio.
-#define MAIN_PSG_WRITE_RING_SIZE 256u
+#define MAIN_PSG_WRITE_RING_SIZE 128u
 #define MAIN_PSG_WRITE_RING_MASK (MAIN_PSG_WRITE_RING_SIZE - 1u)
 static volatile uint16_t main_psg_write_ring[MAIN_PSG_WRITE_RING_SIZE];
+static volatile uint16_t main_psg_write_stamp[MAIN_PSG_WRITE_RING_SIZE]; // time_us_32() & 0xFFFF at capture
 static volatile uint32_t main_psg_write_ring_head; // written by producer (core0)
 static volatile uint32_t main_psg_write_ring_tail; // written by consumer (core1)
+
+// Volume-register digitized sound (e.g. Snake It's speech) toggles a volume
+// register every ~50-300 us. Core 1 renders audio in bursts far faster than
+// real time, so applying the writes at render time collapses a whole buffer of
+// them onto one state. While such a stream is detected the writes are applied
+// against a virtual clock that follows the rendered samples and trails real time
+// by MAIN_PSG_PCM_LAG_US, which restores their original spacing. Ordinary music
+// keeps the immediate path, with no added latency.
+#define MAIN_PSG_PCM_LAG_US        8000u
+#define MAIN_PSG_PCM_MIN_LAG_US    (-3000)
+#define MAIN_PSG_PCM_MAX_LAG_US    20000
+#define MAIN_PSG_PCM_GAP_US        1500u
+#define MAIN_PSG_PCM_DETECT_WRITES 12u
+#define MAIN_PSG_PCM_IDLE_US       40000u
+static volatile bool main_psg_pcm_detected;     // producer: sustained volume-register writes seen
+static volatile uint32_t main_psg_pcm_last_us;  // producer: time of the last volume-register write
+static uint8_t main_psg_pcm_score;              // producer
+static uint8_t main_psg_reg_latch;              // producer: register selected through port 0xA0
+static bool main_psg_pcm_paced;                 // consumer: writes are timed against main_psg_pcm_v
+static uint32_t main_psg_pcm_v;                 // consumer: virtual time in us
+static uint32_t main_psg_pcm_frac;              // consumer: Q16 fraction of main_psg_pcm_v
+static uint32_t main_psg_pcm_step;              // consumer: Q16 microseconds per sample
+static uint32_t main_psg_pcm_step_rate;
 
 // Same decoupling for the secondary (Dual PSG) and MSX-MUSIC (YM2413) audio
 // register writes: in Sunrise mapper mode core0 must never block on an audio
@@ -1241,6 +1291,8 @@ static bool msxaudio_handle_io_write(uint8_t port, uint8_t data);
 static bool msxaudio_handle_io_read(uint8_t port, uint8_t *data);
 static void __attribute__((noinline)) msxaudio_audio_service_buffer(void);
 static inline bool __not_in_flash_func(pio_try_get_io_write)(uint16_t *addr_out, uint8_t *data_out);
+static inline bool __not_in_flash_func(pio_try_get_io_read)(uint16_t *addr_out);
+static inline void __not_in_flash_func(io_read_respond)(bool in_window, uint8_t data);
 static inline bool __not_in_flash_func(external_scc_read)(uint16_t addr, uint8_t *data);
 static inline bool __not_in_flash_func(megaram_scc_audio_selected)(void);
 static inline uint32_t __not_in_flash_func(megaram_scc_type_selected)(void);
@@ -4423,7 +4475,7 @@ static void refresh_records_for_current_path(void) {
                 bool is_rom = has_rom_extension(fno.fname);
                 bool is_dsk = has_dsk_extension(fno.fname) && dsk_support_available();
 #if EXPLORER_MP3_DISABLED
-                // MP3 player temporarily disabled — skip MP3 entries.
+                // MP3 player temporarily disabled â€” skip MP3 entries.
                 if (is_mp3 || is_wav) continue;
 #endif
 
@@ -4607,7 +4659,7 @@ static bool refresh_records_chunked(void) {
             bool is_rom = has_rom_extension(fno.fname);
             bool is_dsk = has_dsk_extension(fno.fname) && dsk_support_available();
 #if EXPLORER_MP3_DISABLED
-            // MP3 player temporarily disabled — skip MP3 entries.
+            // MP3 player temporarily disabled â€” skip MP3 entries.
             if (is_mp3 || is_wav) continue;
 #endif
             if (!is_mp3 && !is_wav && !is_rom && !is_dsk) continue;
@@ -4823,7 +4875,7 @@ static bool mp3_play_filtered_index(uint16_t filtered_index) {
 // Lazy non-blocking launch of Core 1 + MP3 stack. Called from
 // core1_bg_work() the first time the MSX dispatches an MP3 command.
 // We deliberately do NOT spin Core 0 waiting for Core 1 to finish
-// mp3_init() — Core 0 is servicing the MSX PIO bus and any block
+// mp3_init() â€” Core 0 is servicing the MSX PIO bus and any block
 // here freezes the cartridge. The cross-core command queue is a
 // small ring buffer so SELECT and PLAY (issued ~10 ms apart) both
 // fit while Core 1 is still initialising.
@@ -4864,16 +4916,18 @@ static void ensure_mp3_core1_started(void) {
 
 #define WAVEGAME_PORT 0x92u
 
-static inline bool __not_in_flash_func(main_psg_handle_io_write)(uint8_t port, uint8_t data);
+static bool __no_inline_not_in_flash_func(main_psg_handle_io_write)(uint8_t port, uint8_t data);
 
 static void wavegame_clear(void)
 {
     wavegame_active = false;
     wavegame_psg_mirror_active = false;
     wavegame_dir[0] = '\0';
-    wavegame_defer_next = false;
-    wavegame_deferred_valid = false;
-    wavegame_deferred_data = 0;
+    wavegame_effect_next = false;
+    wavegame_defer_stream = -1;
+    wavegame_deferred_valid[0] = wavegame_deferred_valid[1] = false;
+    wavegame_deferred_data[0] = wavegame_deferred_data[1] = 0;
+    wavegame_detect_step = 0;
     mp3_wavegame_set_psg_callbacks(NULL, NULL);
 }
 
@@ -4900,103 +4954,208 @@ static void wavegame_prepare_for_rom(uint16_t record_index, bool enabled)
     printf("WAVEGAME: active dir=%s\n", wavegame_dir);
 }
 
-static bool wavegame_is_playing(void)
+static bool wavegame_stream_busy(uint8_t stream)
 {
-    if (!mp3_core1_started)
-        return false;
-    uint8_t status = mp3_get_status();
-    return (status & (MP3_STATUS_PLAYING | MP3_STATUS_PAUSED)) != 0;
+    return mp3_core1_started && mp3_wavegame_stream_busy(stream);
 }
 
-static bool wavegame_execute_command(uint8_t data, bool allow_defer)
+static void wavegame_execute_command(uint8_t stream, uint8_t data, bool allow_defer)
 {
-    if ((data & 0xC0u) == 0x40u)
+    uint8_t kind = (uint8_t)(data & 0xC0u);
+    uint8_t number = (uint8_t)(data & 0x3Fu);
+
+    if (kind == 0x40u || kind == 0x80u)
     {
         ensure_mp3_core1_started();
-        mp3_wavegame_play_index(wavegame_dir, (uint8_t)(data & 0x3Fu), false);
-        return true;
+        if (stream)
+            mp3_wavegame_fx_play_index(wavegame_dir, number, kind == 0x80u);
+        else
+            mp3_wavegame_play_index(wavegame_dir, number, kind == 0x80u);
+        return;
     }
-    if ((data & 0xC0u) == 0x80u)
+    if (kind == 0x00u)
     {
+        // 00tttttt: fade out over tttttt seconds, 0 meaning one second.
+        // WaveGame V1 firmware only decoded the low four bits.
         ensure_mp3_core1_started();
-        mp3_wavegame_play_index(wavegame_dir, (uint8_t)(data & 0x3Fu), true);
-        return true;
-    }
-    if ((data & 0xF0u) == 0x00u)
-    {
-        ensure_mp3_core1_started();
-        mp3_wavegame_fade_out((uint8_t)(data & 0x0Fu));
-        return true;
+        if (stream)
+            mp3_wavegame_fx_fade_out(number);
+        else
+            mp3_wavegame_fade_out(number);
+        return;
     }
 
     switch (data)
     {
         case 0xC0u:
             ensure_mp3_core1_started();
-            mp3_wavegame_toggle_pause();
-            return true;
+            if (stream)
+                mp3_wavegame_fx_toggle_pause();
+            else
+                mp3_wavegame_toggle_pause();
+            break;
         case 0xD0u:
             if (allow_defer)
-                wavegame_defer_next = true;
-            return true;
+                wavegame_defer_stream = (int8_t)stream;
+            break;
         case 0xE0u:
             ensure_mp3_core1_started();
-            mp3_wavegame_resume_previous();
-            return true;
+            if (stream)
+                mp3_wavegame_fx_resume_previous(wavegame_dir);
+            else
+                mp3_wavegame_resume_previous();
+            break;
         case 0xF0u:
-            ensure_mp3_core1_started();
-            mp3_wavegame_play_pause(wavegame_dir);
-            return true;
+            // pause.wav is a music-stream feature.
+            if (!stream)
+            {
+                ensure_mp3_core1_started();
+                mp3_wavegame_play_pause(wavegame_dir);
+            }
+            break;
         default:
-            return true;
+            break;
     }
 }
 
-static inline bool __not_in_flash_func(wavegame_handle_io_write)(uint8_t port, uint8_t data)
+// One byte written to port 0x92 (other than the 0xD2 identification request,
+// which wavegame_service_io_run() handles itself to answer the reads that
+// follow it immediately). 0xD1 selects the effects stream for the next command.
+static void wavegame_handle_command(uint8_t data)
 {
-    if (!wavegame_active || port != WAVEGAME_PORT)
-        return false;
-
-    if (wavegame_defer_next)
-    {
-        wavegame_defer_next = false;
-        wavegame_deferred_data = data;
-        wavegame_deferred_valid = true;
-        if (!wavegame_is_playing())
-        {
-            wavegame_deferred_valid = false;
-            (void)wavegame_execute_command(wavegame_deferred_data, false);
-        }
-        return true;
-    }
-
+#if EXPLORER_USB_STDIO_DEBUG
     printf("WAVEGAME: port=92 data=%02x\n", (unsigned)data);
-    return wavegame_execute_command(data, true);
+#endif
+    if (data == 0xD1u)
+    {
+        wavegame_effect_next = true;
+        return;
+    }
+
+    uint8_t stream = 0;
+    if (wavegame_effect_next)
+    {
+        stream = 1;
+        wavegame_effect_next = false;
+    }
+    else if (wavegame_defer_stream >= 0)
+    {
+        stream = (uint8_t)wavegame_defer_stream;
+    }
+
+    if (wavegame_defer_stream >= 0)
+    {
+        // The byte after 0xD0 is held back until the stream's current audio ends.
+        wavegame_defer_stream = -1;
+        wavegame_deferred_data[stream] = data;
+        wavegame_deferred_valid[stream] = true;
+        if (!wavegame_stream_busy(stream))
+        {
+            wavegame_deferred_valid[stream] = false;
+            wavegame_execute_command(stream, data, false);
+        }
+        return;
+    }
+
+    wavegame_execute_command(stream, data, true);
 }
 
-static inline void __not_in_flash_func(wavegame_service_io)(void)
+static void wavegame_run_deferred(void)
 {
-    if (!wavegame_active)
-        return;
+    for (uint8_t stream = 0; stream < 2u; ++stream)
+    {
+        if (wavegame_deferred_valid[stream] && !wavegame_stream_busy(stream))
+        {
+            wavegame_deferred_valid[stream] = false;
+#if EXPLORER_USB_STDIO_DEBUG
+            printf("WAVEGAME: deferred stream=%u data=%02x\n", (unsigned)stream, (unsigned)wavegame_deferred_data[stream]);
+#endif
+            wavegame_execute_command(stream, wavegame_deferred_data[stream], false);
+        }
+    }
+}
 
+#define WAVEGAME_V2_SIGNATURE 0xAFu
+#define WAVEGAME_V2_VERSION   0x02u
+
+// Services the WaveGame I/O traffic: port 0x92 writes (commands), port 0x92
+// reads (V2 handshake and status) and any other captured I/O read, which is
+// released so the MSX's own device answers it. Kept out of line so the many
+// mapper loops that call wavegame_service_io() share one RAM-resident copy.
+static void __no_inline_not_in_flash_func(wavegame_service_io_run)(void)
+{
     uint16_t io_addr;
     uint8_t io_data;
     while (pio_try_get_io_write(&io_addr, &io_data))
     {
         uint8_t port = (uint8_t)(io_addr & 0xFFu);
-        if (wavegame_handle_io_write(port, io_data))
-            continue;
-        if (wavegame_psg_mirror_active)
+        if (port == WAVEGAME_PORT)
+        {
+            if (io_data == 0xD2u)
+            {
+                wavegame_effect_next = false;
+                wavegame_detect_step = 1;
+            }
+            else
+            {
+                wavegame_handle_command(io_data);
+            }
+        }
+        else if (wavegame_psg_mirror_active)
+        {
             (void)main_psg_handle_io_write(port, io_data);
+        }
     }
 
-    if (wavegame_deferred_valid && !wavegame_is_playing())
+    while (pio_try_get_io_read(&io_addr))
     {
-        uint8_t data = wavegame_deferred_data;
-        wavegame_deferred_valid = false;
-        printf("WAVEGAME: deferred data=%02x\n", (unsigned)data);
-        (void)wavegame_execute_command(data, false);
+        bool drive = false;
+        uint8_t data = 0xFFu;
+        // Until a game has identified itself with 0xD2, port 0x92 stays silent
+        // exactly like a WaveGame V1 cartridge.
+        if ((uint8_t)io_addr == WAVEGAME_PORT && wavegame_detect_step != 0u)
+        {
+            drive = true;
+            if (wavegame_detect_step == 1u)
+            {
+                data = WAVEGAME_V2_SIGNATURE;
+                wavegame_detect_step = 2u;
+            }
+            else if (wavegame_detect_step == 2u)
+            {
+                data = WAVEGAME_V2_VERSION;
+                wavegame_detect_step = 3u;
+            }
+            else
+            {
+                data = mp3_wavegame_status;
+            }
+        }
+        io_read_respond(drive, data);
     }
+
+    if (wavegame_deferred_valid[0] || wavegame_deferred_valid[1])
+        wavegame_run_deferred();
+}
+
+static inline void __not_in_flash_func(wavegame_service_io)(void)
+{
+    if (wavegame_active)
+        wavegame_service_io_run();
+}
+
+// Next memory read address for the mapper loops that do not use
+// pio_get_read_draining_writes(). A WaveGame ROM polls instead of blocking so a
+// port 0x92 read (which the CPU issues while no cartridge read is pending) is
+// answered within the I/O cycle.
+static inline uint16_t __not_in_flash_func(wavegame_get_read_addr)(void)
+{
+    if (!wavegame_active)
+        return (uint16_t)pio_sm_get_blocking(msx_bus.pio, msx_bus.sm_read);
+
+    while (pio_sm_is_rx_fifo_empty(msx_bus.pio, msx_bus.sm_read))
+        wavegame_service_io_run();
+    return (uint16_t)pio_sm_get(msx_bus.pio, msx_bus.sm_read);
 }
 
 static void shutdown_mp3_core1_before_rom_launch(void) {
@@ -5136,7 +5295,7 @@ static void core1_bg_work(void) {
         return;
     }
 
-    // Chunked directory refresh — process one chunk then yield
+    // Chunked directory refresh â€” process one chunk then yield
     if (refresh_state != REFRESH_IDLE) {
         bool done = refresh_records_chunked();
         if (done) {
@@ -5398,15 +5557,16 @@ static bool __no_inline_not_in_flash_func(psram_init)(void)
 
     qmi_hw->direct_csr &= ~(QMI_DIRECT_CSR_ASSERT_CS1N_BITS | QMI_DIRECT_CSR_EN_BITS);
 
-    // PSRAM QMI timing - tuned for 210 MHz system clock (CLKDIV=2 -> ~52.5 MHz).
+    // PSRAM QMI timing for the system clock (see EXPLORER_SYS_CLOCK_KHZ). The
+    // 64 x CLKDIV-cycle select window must stay under the APS6404 8 us tCEM.
     qmi_hw->m[1].timing =
         (QMI_M0_TIMING_PAGEBREAK_VALUE_1024 << QMI_M0_TIMING_PAGEBREAK_LSB) |
         (1u << QMI_M0_TIMING_SELECT_HOLD_LSB) |
         (1u << QMI_M0_TIMING_COOLDOWN_LSB) |
-        (2u << QMI_M0_TIMING_RXDELAY_LSB) |
-        (26u << QMI_M0_TIMING_MAX_SELECT_LSB) |
-        (5u << QMI_M0_TIMING_MIN_DESELECT_LSB) |
-        (2u << QMI_M0_TIMING_CLKDIV_LSB);
+        (EXPLORER_PSRAM_RXDELAY << QMI_M0_TIMING_RXDELAY_LSB) |
+        (EXPLORER_PSRAM_MAX_SELECT << QMI_M0_TIMING_MAX_SELECT_LSB) |
+        (EXPLORER_PSRAM_MIN_DESELECT << QMI_M0_TIMING_MIN_DESELECT_LSB) |
+        (EXPLORER_PSRAM_CLKDIV << QMI_M0_TIMING_CLKDIV_LSB);
     qmi_hw->m[1].rfmt =
         (QMI_M0_RFMT_PREFIX_WIDTH_VALUE_Q << QMI_M0_RFMT_PREFIX_WIDTH_LSB) |
         (QMI_M0_RFMT_ADDR_WIDTH_VALUE_Q << QMI_M0_RFMT_ADDR_WIDTH_LSB) |
@@ -6019,31 +6179,6 @@ static void msx_pio_io_bus_init(void)
     pio_sm_set_enabled(msx_io_bus.pio_write, msx_io_bus.sm_io_write, true);
 }
 
-static void msx_pio_io_write_bus_init(void)
-{
-    msx_io_bus.pio_write = pio2;
-    msx_io_bus.sm_io_write = 1;
-
-    if (!msx_io_write_program_loaded)
-    {
-        msx_io_bus.offset_io_write = pio_add_program(msx_io_bus.pio_write, &msx_io_write_captor_program);
-        msx_io_write_program_loaded = true;
-    }
-
-    pio_sm_set_enabled(msx_io_bus.pio_write, msx_io_bus.sm_io_write, false);
-    pio_sm_clear_fifos(msx_io_bus.pio_write, msx_io_bus.sm_io_write);
-    pio_sm_restart(msx_io_bus.pio_write, msx_io_bus.sm_io_write);
-
-    pio_sm_config cfg_io_write = msx_io_write_captor_program_get_default_config(msx_io_bus.offset_io_write);
-    sm_config_set_in_pins(&cfg_io_write, PIN_A0);
-    sm_config_set_in_shift(&cfg_io_write, false, false, 32);
-    sm_config_set_fifo_join(&cfg_io_write, PIO_FIFO_JOIN_RX);
-    sm_config_set_jmp_pin(&cfg_io_write, PIN_WR);
-    sm_config_set_clkdiv(&cfg_io_write, 1.0f);
-    pio_sm_init(msx_io_bus.pio_write, msx_io_bus.sm_io_write, msx_io_bus.offset_io_write, &cfg_io_write);
-    pio_sm_set_enabled(msx_io_bus.pio_write, msx_io_bus.sm_io_write, true);
-}
-
 static inline uint8_t __not_in_flash_func(read_rom_byte)(const uint8_t *rom_base, uint32_t rel)
 {
     uint8_t value = (rel < rom_cached_size) ? rom_sram[rel] : rom_base[rel];
@@ -6327,7 +6462,7 @@ static void __not_in_flash_func(main_psg_init)(uint8_t quality)
     main_psg_init_with_io(quality, true);
 }
 
-static inline void __not_in_flash_func(main_psg_write_ring_push)(uint8_t port, uint8_t data)
+static void __no_inline_not_in_flash_func(main_psg_write_ring_push)(uint8_t port, uint8_t data)
 {
     uint32_t head = main_psg_write_ring_head;
     uint32_t next = (head + 1u) & MAIN_PSG_WRITE_RING_MASK;
@@ -6336,51 +6471,122 @@ static inline void __not_in_flash_func(main_psg_write_ring_push)(uint8_t port, u
         atrace_note_psg_drop();
         return; // ring full: drop PSG write (audio only; mapper state unaffected)
     }
+    uint32_t now = time_us_32();
+    if (port == MAIN_PSG_PORT_REG)
+    {
+        main_psg_reg_latch = data & 0x1Fu;
+    }
+    else if (main_psg_reg_latch >= 8u && main_psg_reg_latch <= 10u)
+    {
+        if ((uint32_t)(now - main_psg_pcm_last_us) < MAIN_PSG_PCM_GAP_US)
+        {
+            if (main_psg_pcm_score < 255u && ++main_psg_pcm_score >= MAIN_PSG_PCM_DETECT_WRITES)
+                main_psg_pcm_detected = true;
+        }
+        else
+        {
+            main_psg_pcm_score = 0;
+        }
+        main_psg_pcm_last_us = now;
+    }
     main_psg_write_ring[head] = (uint16_t)(((uint16_t)port << 8) | data);
+    main_psg_write_stamp[head] = (uint16_t)now;
     __dmb();
     main_psg_write_ring_head = next;
 }
 
-static inline void __not_in_flash_func(main_psg_drain_write_ring)(void)
+// Applies queued writes to the mirrored PSG; the caller holds main_psg_lock.
+// While a volume-register sample stream is being replayed a write waits until
+// the virtual clock reaches its capture time; otherwise everything is applied.
+static void __no_inline_not_in_flash_func(main_psg_apply_ring_locked)(uint32_t budget)
 {
     uint32_t tail = main_psg_write_ring_tail;
-    while (tail != main_psg_write_ring_head)
+    const uint32_t head = main_psg_write_ring_head;
+    __dmb();
+    const bool paced = main_psg_pcm_paced &&
+                       ((head - tail) & MAIN_PSG_WRITE_RING_MASK) < MAIN_PSG_WRITE_RING_SIZE - 16u;
+    while (tail != head && budget-- != 0u)
     {
-        __dmb();
+        if (paced && (uint16_t)(main_psg_pcm_v - main_psg_write_stamp[tail]) >= 0x8000u)
+            break; // captured after the virtual clock: not due yet
         uint16_t entry = main_psg_write_ring[tail];
-        uint8_t port = (uint8_t)(entry >> 8);
-        uint8_t data = (uint8_t)(entry & 0xFFu);
-        uint32_t save = spin_lock_blocking(main_psg_lock);
-        PSG_writeIO(&main_psg_instance, port, data);
-        spin_unlock(main_psg_lock, save);
+        PSG_writeIO(&main_psg_instance, (uint8_t)(entry >> 8), (uint8_t)entry);
         tail = (tail + 1u) & MAIN_PSG_WRITE_RING_MASK;
     }
     main_psg_write_ring_tail = tail;
 }
 
-static inline bool __not_in_flash_func(main_psg_handle_io_write)(uint8_t port, uint8_t data)
+// Advances the virtual clock by one rendered sample; the caller holds main_psg_lock.
+static void __no_inline_not_in_flash_func(main_psg_pcm_tick_locked)(void)
+{
+    if (!main_psg_pcm_detected)
+    {
+        main_psg_pcm_paced = false;
+        return;
+    }
+
+    const uint32_t now = time_us_32();
+    if ((uint32_t)(now - main_psg_pcm_last_us) > MAIN_PSG_PCM_IDLE_US)
+    {
+        main_psg_pcm_detected = false;
+        main_psg_pcm_score = 0;
+        main_psg_pcm_paced = false;
+        return;
+    }
+
+    if (!main_psg_pcm_paced)
+    {
+        main_psg_pcm_paced = true;
+        main_psg_pcm_v = now - MAIN_PSG_PCM_LAG_US;
+        main_psg_pcm_frac = 0;
+        return;
+    }
+
+    uint32_t rate = main_psg_instance.rate;
+    if (rate != main_psg_pcm_step_rate)
+    {
+        main_psg_pcm_step_rate = rate;
+        main_psg_pcm_step = (uint32_t)(((uint64_t)1000000u << 16) / rate);
+    }
+    main_psg_pcm_frac += main_psg_pcm_step;
+    main_psg_pcm_v += main_psg_pcm_frac >> 16;
+    main_psg_pcm_frac &= 0xFFFFu;
+
+    int32_t lag = (int32_t)(now - main_psg_pcm_v);
+    if (lag < MAIN_PSG_PCM_MIN_LAG_US || lag > MAIN_PSG_PCM_MAX_LAG_US)
+    {
+        // The renderer stalled or ran far ahead: flush what is queued and restart the clock.
+        main_psg_pcm_paced = false;
+        main_psg_apply_ring_locked(UINT32_MAX);
+        main_psg_pcm_paced = true;
+        main_psg_pcm_v = now - MAIN_PSG_PCM_LAG_US;
+        main_psg_pcm_frac = 0;
+    }
+}
+
+static void __no_inline_not_in_flash_func(main_psg_drain_write_ring)(void)
+{
+    uint32_t save = spin_lock_blocking(main_psg_lock);
+    main_psg_apply_ring_locked(UINT32_MAX);
+    spin_unlock(main_psg_lock, save);
+}
+
+static bool __no_inline_not_in_flash_func(main_psg_handle_io_write)(uint8_t port, uint8_t data)
 {
     if (!main_psg_ready)
         return false;
     if (port == MAIN_PSG_PORT_REG || port == MAIN_PSG_PORT_DATA)
     {
-        if (!main_psg_core1_services_io)
-        {
-            // Called from core0 while it owns the MSX I/O write FIFO (mapper mode).
-            // Hand the write off to core1 through the lock-free ring instead of
-            // taking main_psg_lock, so core0 never stalls and drops mapper writes.
-            main_psg_write_ring_push(port, data);
-            return true;
-        }
-        uint32_t save = spin_lock_blocking(main_psg_lock);
-        PSG_writeIO(&main_psg_instance, port, data);
-        spin_unlock(main_psg_lock, save);
+        // Core 0 (mapper mode) or core 1 queues the write, stamped with its capture
+        // time, without taking main_psg_lock, so core 0 never stalls and drops
+        // mapper writes. The audio renderer applies it in main_psg_calc_sample*().
+        main_psg_write_ring_push(port, data);
         return true;
     }
     return false;
 }
 
-static inline void __not_in_flash_func(main_psg_service_io)(void)
+static void __no_inline_not_in_flash_func(main_psg_service_io)(void)
 {
     if (!main_psg_ready)
         return;
@@ -6449,12 +6655,14 @@ static inline int16_t __not_in_flash_func(dual_psg_calc_sample)(void)
     return sample;
 }
 
-static inline int16_t __not_in_flash_func(main_psg_calc_sample_shifted)(uint8_t volume_shift)
+static int16_t __no_inline_not_in_flash_func(main_psg_calc_sample_shifted)(uint8_t volume_shift)
 {
     if (!main_psg_ready)
         return 0;
 
     uint32_t save = spin_lock_blocking(main_psg_lock);
+    main_psg_pcm_tick_locked();
+    main_psg_apply_ring_locked(UINT32_MAX);
     int16_t sample = clamp_i16((int32_t)PSG_calc(&main_psg_instance) << volume_shift);
     spin_unlock(main_psg_lock, save);
     return sample;
@@ -6516,7 +6724,7 @@ static inline bool __not_in_flash_func(main_psg_has_audible_channels_unlocked)(v
 // forcing the output to 0 whenever the flag drops hard-switches the signal
 // feeding the DC blocker in the MSX-MUSIC mixer. Mixing unconditionally also
 // matches the SCC and dual-PSG paths, which have never gated.
-static inline int16_t __not_in_flash_func(main_psg_calc_sample_reporting)(uint8_t volume_shift,
+static int16_t __no_inline_not_in_flash_func(main_psg_calc_sample_reporting)(uint8_t volume_shift,
                                                                           bool *audible_out)
 {
     if (!main_psg_ready)
@@ -6526,6 +6734,8 @@ static inline int16_t __not_in_flash_func(main_psg_calc_sample_reporting)(uint8_
     }
 
     uint32_t save = spin_lock_blocking(main_psg_lock);
+    main_psg_pcm_tick_locked();
+    main_psg_apply_ring_locked(UINT32_MAX);
     bool audible = main_psg_has_audible_channels_unlocked();
     // Clock the emulator on every sample regardless: skipping PSG_calc() would
     // freeze the tone, noise and envelope phase and resume mid-cycle later.
@@ -7177,14 +7387,7 @@ static inline void __not_in_flash_func(msx_music_drain_psg_write_ring)(void)
 
     uint32_t remaining = msx_music_shared_audio ? MSX_MUSIC_SHARED_IO_BUDGET : UINT32_MAX;
     uint32_t save = spin_lock_blocking(main_psg_lock);
-    while (tail != head && remaining-- != 0u)
-    {
-        uint16_t entry = main_psg_write_ring[tail];
-        PSG_writeIO(&main_psg_instance, (uint8_t)(entry >> 8), (uint8_t)entry);
-        tail = (tail + 1u) & MAIN_PSG_WRITE_RING_MASK;
-        __dmb();
-        main_psg_write_ring_tail = tail;
-    }
+    main_psg_apply_ring_locked(remaining);
     spin_unlock(main_psg_lock, save);
 }
 
@@ -8088,6 +8291,30 @@ static inline uint16_t __not_in_flash_func(pio_get_read_draining_writes)(
     }
 }
 
+// Variant of pio_get_read_draining_writes() for a WaveGame ROM: the idle loop
+// also services the WaveGame I/O traffic, so a port 0x92 read from code that
+// is not executing from the cartridge is still answered in time.
+static inline uint16_t __not_in_flash_func(pio_get_read_serving_wavegame)(
+    void (*handler)(uint16_t addr, uint8_t data, void *ctx), void *ctx)
+{
+    PIO pio = msx_bus.pio;
+    const uint32_t read_empty  = 1u << (PIO_FSTAT_RXEMPTY_LSB + msx_bus.sm_read);
+    const uint32_t write_empty = 1u << (PIO_FSTAT_RXEMPTY_LSB + msx_bus.sm_write);
+
+    while (true)
+    {
+        uint32_t fstat = pio->fstat;
+
+        if (!(fstat & read_empty))
+            return (uint16_t)pio_sm_get(pio, msx_bus.sm_read);
+
+        if (!(fstat & write_empty))
+            pio_drain_writes_only(handler, ctx);
+
+        wavegame_service_io_run();
+    }
+}
+
 static void __not_in_flash_func(mapper_fill_ff)(void)
 {
     uint32_t *words = (uint32_t *)mapper_region.ptr;
@@ -8377,7 +8604,9 @@ static void __no_inline_not_in_flash_func(banked8_loop)(
 
     while (true)
     {
-        uint16_t addr = pio_get_read_draining_writes(write_handler, &ctx);
+        uint16_t addr = wavegame_active
+            ? pio_get_read_serving_wavegame(write_handler, &ctx)
+            : pio_get_read_draining_writes(write_handler, &ctx);
 
         pio_drain_writes(write_handler, &ctx);
 
@@ -11220,7 +11449,7 @@ void __no_inline_not_in_flash_func(loadrom_plain32)(uint32_t offset, bool cache_
     while (true)
     {
         wavegame_service_io();
-        uint16_t addr = (uint16_t)pio_sm_get_blocking(msx_bus.pio, msx_bus.sm_read);
+        uint16_t addr = wavegame_get_read_addr();
         wavegame_service_io();
 
         bool in_window = (addr >= 0x4000u) && (addr <= 0xBFFFu);
@@ -11252,7 +11481,7 @@ void __no_inline_not_in_flash_func(loadrom_linear48)(uint32_t offset, bool cache
     while (true)
     {
         wavegame_service_io();
-        uint16_t addr = (uint16_t)pio_sm_get_blocking(msx_bus.pio, msx_bus.sm_read);
+        uint16_t addr = wavegame_get_read_addr();
         wavegame_service_io();
 
         bool in_window = (addr <= 0xBFFFu);
@@ -11579,7 +11808,9 @@ void __no_inline_not_in_flash_func(loadrom_ascii16)(uint32_t offset, bool cache_
 
     while (true)
     {
-        uint16_t addr = pio_get_read_draining_writes(handle_ascii16_write, &ctx);
+        uint16_t addr = wavegame_active
+            ? pio_get_read_serving_wavegame(handle_ascii16_write, &ctx)
+            : pio_get_read_draining_writes(handle_ascii16_write, &ctx);
 
         pio_drain_writes(handle_ascii16_write, &ctx);
 
@@ -13260,7 +13491,7 @@ void __no_inline_not_in_flash_func(loadrom_ascii16x)(uint32_t offset, bool cache
     if (!ascii16x_select_cache_store(&cache_store, &cache_slots))
         return;
 
-    // Don't preload via prepare_rom_source — bcache manages the slots directly.
+    // Don't preload via prepare_rom_source â€” bcache manages the slots directly.
     prepare_rom_source(offset, false, 0u, &rom_base, &available_length);
 
     bcache_init(&state.cache, ASCII16X_SLOT_SIZE, 2, rom_data + offset, active_rom_size,
@@ -13365,12 +13596,12 @@ typedef enum {
     FLASH_IDLE = 0,       // Normal read mode
     FLASH_UNLOCK1,        // Received AAh at word 555h
     FLASH_UNLOCK2,        // Received 55h at word 2AAh
-    FLASH_BYTE_PGM,       // Received A0h at word 555h – next write programs
-    FLASH_ERASE_SETUP,    // Received 80h at word 555h – awaiting second unlock
+    FLASH_BYTE_PGM,       // Received A0h at word 555h â€“ next write programs
+    FLASH_ERASE_SETUP,    // Received 80h at word 555h â€“ awaiting second unlock
     FLASH_ERASE_UNLOCK1,  // Received AAh at word 555h (second unlock cycle)
     FLASH_ERASE_UNLOCK2,  // Received 55h at word 2AAh (second unlock cycle)
-    FLASH_AUTOSELECT,     // Received 90h – reads return device identifiers
-    FLASH_CFI,            // Received 98h – reads return the CFI records
+    FLASH_AUTOSELECT,     // Received 90h â€“ reads return device identifiers
+    FLASH_CFI,            // Received 98h â€“ reads return the CFI records
 } flash_cmd_state_t;
 
 typedef enum {
@@ -14243,7 +14474,7 @@ void __no_inline_not_in_flash_func(loadrom_planar64)(uint32_t offset, bool cache
     while (true)
     {
         wavegame_service_io();
-        uint16_t addr = (uint16_t)pio_sm_get_blocking(msx_bus.pio, msx_bus.sm_read);
+        uint16_t addr = wavegame_get_read_addr();
         wavegame_service_io();
 
         bool in_window = true; // 64KB linear: drive all reads
@@ -17056,7 +17287,7 @@ void __no_inline_not_in_flash_func(loadrom_manbow2)(uint32_t offset, bool cache_
     {
         // Busy-poll write FIFO + read FIFO together. Manbow2's AMD flash
         // command sequences burst multiple writes (0x555=0xAA, 0x2AA=0x55,
-        // 0xA0/0x80, then data) without intervening reads — using a blocking
+        // 0xA0/0x80, then data) without intervening reads â€” using a blocking
         // read here would let the write FIFO overflow and stall the bus.
         uint16_t addr;
         while (true)
@@ -17148,7 +17379,7 @@ void __no_inline_not_in_flash_func(loadrom_manbow2_scc)(uint32_t offset, bool ca
     while (true)
     {
         // Busy-poll write FIFO + read FIFO together (see loadrom_manbow2 for
-        // rationale — AMD flash command sequences burst writes without reads).
+        // rationale â€” AMD flash command sequences burst writes without reads).
         uint16_t addr;
         while (true)
         {
@@ -17321,8 +17552,8 @@ int __no_inline_not_in_flash_func(main)()
     flash_rom = (const uint8_t *)(((uintptr_t)__flash_binary_end + FLASH_PAYLOAD_ALIGN - 1u) &
                                   ~(uintptr_t)(FLASH_PAYLOAD_ALIGN - 1u));
     rom_data = flash_rom;
-    qmi_hw->m[0].timing = 0x40000202; // Set the QMI timing for the MSX bus
-    set_sys_clock_khz(210000, true);     // Set system clock to 210Mhz
+    qmi_hw->m[0].timing = EXPLORER_QMI_M0_TIMING; // flash XIP timing for the new system clock
+    set_sys_clock_khz(EXPLORER_SYS_CLOCK_KHZ, true);
 
     stdio_init_all();     // Initialize stdio
     init_pico_chip_id();
@@ -17516,7 +17747,9 @@ int __no_inline_not_in_flash_func(main)()
     if (!wavegame_active && (cartridge_audio || psg_emulation))
         prepare_rom_audio_handoff_pool();
     if (wavegame_active) {
-        msx_pio_io_write_bus_init();
+        // The I/O read responder is needed for the WaveGame V2 handshake and
+        // status reads on port 0x92 (it also brings up the write captor).
+        msx_pio_io_bus_init();
     }
     if (psg_emulation && !system_mapper) {
         if (wavegame_active && audio_mode == AUDIO_MODE_NONE) {

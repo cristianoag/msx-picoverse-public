@@ -781,10 +781,14 @@ void pva_dir_click(const char *uuid)
 
 bool pva_dir_busy(void) { return d != D_IDLE || click_pending; }
 
-// URL-encode 's' into 'out' (for query values)
+// URL-encode 's' into 'out' (for query values): UTF-8 (the folding's Latin-1 letters and the MSX's
+// codes made UTF-8 first)
 void pva_dir_urlenc(char *out, size_t size, const char *s)
 {
     static const char hex[] = "0123456789ABCDEF";
+    char u8[400];
+    pva_to_utf8(u8, sizeof u8, s);
+    s = u8;
     size_t o = 0;
     for (; *s && o + 4 < size; s++)
     {
@@ -794,4 +798,67 @@ void pva_dir_urlenc(char *out, size_t size, const char *s)
         else { out[o++] = '%'; out[o++] = hex[c >> 4]; out[o++] = hex[c & 15]; }
     }
     out[o] = 0;
+}
+
+// ---------------------------------------------------------------- a list made here
+// (the Sonos rooms: pva_sonos.c) in the same results, as a station list
+void pva_dir_clear(void)
+{
+    base_nents = 0;
+    base_pool = 0;
+    reset_results();
+    q_append = false;
+    kind = PVA_DIRQ_STATIONS;
+}
+
+bool pva_dir_add(const char *name, const char *url)
+{
+    if (!ents || nents >= MAX_ENTRIES) return false;
+    dent_rb_t *e = &ents[nents];
+    e->name = pool_add(name, strlen(name));
+    e->url = pool_add(url, strlen(url));
+    e->uuid = 0xFFFF;
+    e->num = 0;
+    if (e->name == 0xFFFF || e->url == 0xFFFF) return false;
+    nents++;
+    return true;
+}
+
+// an entry with all four (Network's folders, pva_media.c): extra in the uuid's place, num its size in KB
+bool pva_dir_add_entry(const char *name, const char *url, const char *extra, uint16_t num)
+{
+    if (!pva_dir_add(name, url)) return false;
+    dent_rb_t *e = &ents[nents - 1u];
+    e->uuid = pool_add(extra, strlen(extra));
+    e->num = num;
+    if (e->uuid == 0xFFFF) { nents--; return false; }
+    return true;
+}
+
+static int name_ci(const char *a, const char *b)
+{
+    for (;; a++, b++)
+    {
+        char x = *a >= 'a' && *a <= 'z' ? (char)(*a - 32) : *a, y = *b >= 'a' && *b <= 'z' ? (char)(*b - 32) : *b;
+        if (x != y || !x) return (int)(uint8_t)x - (int)(uint8_t)y;
+    }
+}
+
+// (an entry whose extra begins with 'd', a folder, before the rest)
+static bool is_folder(const dent_rb_t *e) { return e->uuid != 0xFFFF && at(e->uuid)[0] == 'd'; }
+static int ent_cmp(const dent_rb_t *a, const dent_rb_t *b)
+{
+    if (is_folder(a) != is_folder(b)) return is_folder(a) ? -1 : 1;
+    return name_ci(at(a->name), at(b->name));
+}
+
+void pva_dir_sort(void)
+{
+    for (uint16_t i = 1; i < nents; i++)
+        for (uint16_t j = i; j > 0 && ent_cmp(&ents[j - 1], &ents[j]) > 0; j--)
+        {
+            dent_rb_t t = ents[j];
+            ents[j] = ents[j - 1];
+            ents[j - 1] = t;
+        }
 }

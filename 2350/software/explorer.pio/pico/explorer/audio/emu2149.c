@@ -311,18 +311,23 @@ update_output (PSG * psg)
         psg->count[i] = 0;
     }
 
-    if (0 < psg->freq_limit && psg->freq[i] <= psg->freq_limit && psg->nmask[i]) 
-    {
-      /* Mute the channel if the pitch is higher than the Nyquist frequency at the current sample rate, 
-       * to prevent aliased or broken tones from being generated. Of course, this logic doesn't exist 
-       * on the actual chip, but practically all tones higher than the Nyquist frequency are usually 
-       * removed by a low-pass circuit somewhere, so we here halt the output. */
-      continue;
-    }
-
     if (psg->mask & PSG_MASK_CH(i)) 
     {
       psg->ch_out[i] = 0;
+      continue;
+    }
+
+    if (0 < psg->freq_limit && psg->freq[i] <= psg->freq_limit && psg->nmask[i] && !psg->tmask[i]) 
+    {
+      /* Replace a tone higher than the Nyquist frequency at the current sample rate with its 
+       * average level, to prevent aliased or broken tones from being generated. Of course, this 
+       * logic doesn't exist on the actual chip, but practically all tones higher than the Nyquist 
+       * frequency are usually removed by a low-pass circuit somewhere. The level must keep 
+       * following the volume register, which is how some software plays digitized sound. 
+       * A channel whose tone is disabled is a plain DC level (volume-register PCM) whatever its 
+       * period is, so it is not subject to this guard. */
+      uint32_t level = (psg->volume[i] & 32) ? psg->voltbl[psg->env_ptr] : psg->voltbl[psg->volume[i] & 31];
+      psg->ch_out[i] = (level << 4) >> 1;
       continue;
     }
 

@@ -52,7 +52,17 @@ void mp3_wavegame_play_pause(const char *dir);
 void mp3_wavegame_fade_out(uint8_t seconds);
 void mp3_wavegame_toggle_pause(void);
 void mp3_wavegame_resume_previous(void);
-
+// WaveGame V2 effects stream (stream 1), mixed over the music.
+void mp3_wavegame_fx_play_index(const char *dir, uint8_t index, bool loop);
+void mp3_wavegame_fx_fade_out(uint8_t seconds);
+void mp3_wavegame_fx_toggle_pause(void);
+void mp3_wavegame_fx_resume_previous(const char *dir);
+// WaveGame V2 status byte (bit0 music playing, bit1 effect playing, bit2 music
+// loop reached, bit3 effect loop reached). Written by Core 1, read by Core 0.
+extern volatile uint8_t mp3_wavegame_status;
+// True while the stream (0 music, 1 effects) is playing, paused or has a
+// command still queued.
+bool mp3_wavegame_stream_busy(uint8_t stream);
 #define MP3_CMD_PLAY        2
 #define MP3_CMD_STOP        3
 #define MP3_CMD_PAUSE       4

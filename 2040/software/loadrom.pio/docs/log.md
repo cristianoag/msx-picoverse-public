@@ -1,5 +1,13 @@
 # Change Log
 
+## PicoVerse 2040 LoadROM v2.68
+
+- Updated the embedded Nextor 3 ROM from 3.0.0 to the official 128 KB `resources/Nextor-3.0.1.SunriseIDE.MasterOnly.ROM` (SunriseIDE-Nextor-driver release `v0.1.9-blueMSX-v0.1.5-Nextor-3.0.1`). Updated the generated header symbol, `-s3`/`-m3` names/help and related manuals; Nextor 2.1.4, loaders and UF2 layouts are unchanged. Project version stays v2.68.
+- Regenerated `tool/src/nextor3.h` and rebuilt `tool/dist/loadrom.exe`. Verified the official ROM/header SHA-256, unchanged tool version, and exact UF2 names, record fields and firmware/kernel bytes for all four Nextor modes and the Nextor 3 aliases. Hardware boot not tested.
+- Added `make romupdate` to the aggregate Makefile: runs `../tools/gen_romdb.py` (`PYTHON` overridable) to refresh the ROM mapper SHA1 database `tool/src/romdb.h`. The default `make` now runs it first (a failed download only warns and the committed header is used).
+- Refreshed `tool/src/romdb.h` with `make romupdate` (3555 entries, database timestamp 2026-12-11) and rebuilt `tool/dist/loadrom.exe`.
+- Bumped the aggregate and PC tool versions to v2.68.
+
 ## PicoVerse 2040 LoadROM v2.67
 
 - Joystick firmware (`pico/joystick`): added Xbox 360 wireless receiver (XUSB, interface class `0xFF`/`0x5D`/`0x81`) support to the existing XInput class driver in `xinput_host.c`/`xinput_host.h`. Each receiver interface is one pad slot (up to 4); the driver sends the receiver a presence request, assigns an MSX port when a pad connects, releases it (state back to `0xFF`) when it leaves, and decodes the 20-byte XInput report that follows the 4-byte receiver header. Wired Xbox 360 (`0x5D`/`0x01`) and Xbox One (GIP) handling is unchanged.

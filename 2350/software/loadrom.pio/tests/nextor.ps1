@@ -6,8 +6,8 @@ if (!(Test-Path -LiteralPath $creator)) { throw "Build and package LoadROM befor
 $firmware = [IO.File]::ReadAllBytes((Join-Path $root "pico\loadrom\dist\loadrom.bin"))
 $wifi = [IO.File]::ReadAllBytes((Join-Path $root "..\wifi\bios\ESP8266P.rom"))
 $cases = @(
-    @{ Id = "nextor3"; Options = @("-s3"); Name = "Nextor Sunrise 3.0.0 (SD)"; Version = "3.0.0"; Wifi = $false },
-    @{ Id = "nextor3-wifi"; Options = @("--sunrise3-sd", "-w"); Name = "Nextor Sunrise 3.0.0 (SD)"; Version = "3.0.0"; Wifi = $true },
+    @{ Id = "nextor3"; Options = @("-s3"); Name = "Nextor Sunrise 3.0.1 (SD)"; Version = "3.0.1"; Wifi = $false },
+    @{ Id = "nextor3-wifi"; Options = @("--sunrise3-sd", "-w"); Name = "Nextor Sunrise 3.0.1 (SD)"; Version = "3.0.1"; Wifi = $true },
     @{ Id = "nextor2"; Options = @("-s1"); Name = "Nextor Sunrise IDE (SD)"; Version = "2.1.4"; Wifi = $false }
 )
 $temp = Join-Path ([IO.Path]::GetTempPath()) ("loadrom-nextor-" + [guid]::NewGuid().ToString("N"))

@@ -89,6 +89,8 @@ set(EXPLORER_SOURCES
     picoamp/pvaudio/pva_viz.c
     picoamp/pvaudio/pva_json.c
     picoamp/pvaudio/pva_web.c
+    picoamp/pvaudio/pva_sonos.c
+    picoamp/pvaudio/pva_media.c
     picoamp/pvaudio/pva_cfg.c
     picoamp/pvaudio/pva_clock.c
     picoamp/pvaudio/pva_news.c

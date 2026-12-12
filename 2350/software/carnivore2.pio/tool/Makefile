@@ -23,7 +23,7 @@ UTLDIR  := utils
 CCFLAGS := -g
 
 # Application metadata
-VERSION ?= v1.01
+VERSION ?= v1.02
 
 # Project files
 SOURCES := carnivore2.c

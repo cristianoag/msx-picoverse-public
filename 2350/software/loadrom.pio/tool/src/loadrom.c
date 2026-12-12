@@ -102,8 +102,8 @@ static const char *rom_types[] = {
 #define ROM_TYPE_MEGARAM_SD 19
 #define ROM_TYPE_MEGARAM_USB 20
 
-#define NEXTOR3_SUNRISE_LABEL "Nextor Sunrise 3.0.0"
-#define NEXTOR3_ROM           ___resources_Nextor_3_0_0_SunriseIDE_MasterOnly_ROM
+#define NEXTOR3_SUNRISE_LABEL "Nextor Sunrise 3.0.1"
+#define NEXTOR3_ROM           ___resources_Nextor_3_0_1_SunriseIDE_MasterOnly_ROM
 
 #define ROM_TYPE_DUAL_PSG_FLAG 0x10
 #define ROM_TYPE_MSX_MUSIC_FLAG 0x20
@@ -989,7 +989,7 @@ int main(int argc, char *argv[])
             rom_type = ROM_TYPE_SUNRISE_SD;
             sunrise_name = "Nextor Sunrise IDE (SD)";
         } else if (use_sunrise3_sd) {
-            // Nextor 3.0.0 kernel on the same microSD Sunrise loader as -s1.
+            // Nextor 3.0.1 kernel on the same microSD Sunrise loader as -s1.
             rom_type = ROM_TYPE_SUNRISE_SD;
             sunrise_name = NEXTOR3_SUNRISE_LABEL " (SD)";
             sunrise_rom = NEXTOR3_ROM;

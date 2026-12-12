@@ -89,9 +89,9 @@ static const char *rom_types[] = {
 #define ROM_TYPE_SCCP_FLAG 0x40u
 #define WIFI_ROM_SIZE      16384u
 
-#define NEXTOR3_SUNRISE_LABEL "Nextor Sunrise 3.0.0"
+#define NEXTOR3_SUNRISE_LABEL "Nextor Sunrise 3.0.1"
 #define NEXTOR_ROM            ___resources_Nextor_2_1_4_SunriseIDE_MasterOnly_ROM
-#define NEXTOR3_ROM           ___resources_Nextor_3_0_0_SunriseIDE_MasterOnly_ROM
+#define NEXTOR3_ROM           ___resources_Nextor_3_0_1_SunriseIDE_MasterOnly_ROM
 #define MAX_NEXTOR_ENTRIES    7
 #define MAPPER_DESCRIPTION_COUNT (sizeof(MAPPER_DESCRIPTIONS) / sizeof(MAPPER_DESCRIPTIONS[0]))
 

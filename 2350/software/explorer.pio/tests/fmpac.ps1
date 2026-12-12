@@ -116,7 +116,7 @@ try {
     if (!(Test-Path $creator)) { throw "Build and package the Explorer utility before running this test" }
     $help = & $creator --help
     if ($LASTEXITCODE -ne 0) { throw "Explorer help failed" }
-    if (($help -join "`n") -notmatch '-m3, --mapper3-sd\s+Include Nextor Sunrise 3\.0\.0 \+ 1MB mapper') {
+    if (($help -join "`n") -notmatch '-m3, --mapper3-sd\s+Include Nextor Sunrise 3\.0\.1 \+ 1MB mapper') {
         throw "Explorer help does not describe the Nextor 3 mapper option"
     }
     $embedded = Get-Content (Join-Path $root "tool\src\explorer.h") -Raw
@@ -145,7 +145,7 @@ try {
             $env:MSXAUDIO_BIOS_PATH = Join-Path $root "resources\MSXAUDIO_NMS1205.ROM"
             & $exe (Join-Path $root "..\loadrom.pio\fmpac\FMPCCMFC.BIN") $uf2 $length.Groups[1].Value `
                 (Join-Path $root "resources\Nextor-2.1.4.SunriseIDE.MasterOnly.ROM") `
-                (Join-Path $root "resources\Nextor-3.0.0.SunriseIDE.MasterOnly.ROM") @entries
+                (Join-Path $root "resources\Nextor-3.0.1.SunriseIDE.MasterOnly.ROM") @entries
             if ($LASTEXITCODE -ne 0) { throw "FMPAC/Nextor host tests failed: $($case.Name)" }
         }
     } finally {

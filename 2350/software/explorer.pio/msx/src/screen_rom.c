@@ -1178,7 +1178,7 @@ static void build_audio_text(const ROMRecord *record, unsigned char audio_profil
     } else if (audio_profile == AUDIO_PROFILE_MSX_MUSIC) {
         audio_label = "FMPAC/MSX-MUSIC";
     } else if (audio_profile == AUDIO_PROFILE_OPL4_22K) {
-        audio_label = "OPL4 22kHz";
+        audio_label = "YMF278B OPL4";
     } else if (audio_profile == AUDIO_PROFILE_MAKOTO_OPNA) {
         audio_label = "Makoto YM2608";
     } else if (audio_profile == AUDIO_PROFILE_MSX_AUDIO) {

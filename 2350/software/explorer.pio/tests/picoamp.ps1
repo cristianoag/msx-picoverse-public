@@ -67,8 +67,24 @@ try {
     if ($start -lt 0 -or $end -le $start) { throw "Cannot find Helix portable arithmetic" }
     $portable = Join-Path $work "helix-portable.h"
     [IO.File]::WriteAllText($portable, "#pragma once`n#define _ASSEMBLY_H`n" + $assembly.Substring($start + 6, $end - $start - 6))
+    # MinGW has no memmem(), which the host ESP test server uses.
+    $compat = Join-Path $work "host-compat.h"
+    [IO.File]::WriteAllText($compat, @"
+#pragma once
+#include <string.h>
+#ifdef _WIN32
+static inline void *memmem(const void *h, size_t hl, const void *n, size_t nl)
+{
+    const unsigned char *p = (const unsigned char *)h;
+    if (!nl) return (void *)h;
+    for (size_t i = 0; hl >= nl && i <= hl - nl; i++)
+        if (!memcmp(p + i, n, nl)) return (void *)(p + i);
+    return NULL;
+}
+#endif
+"@)
     & $CC -std=gnu11 -O0 -Wall -Wextra -Wno-unused-parameter -Wno-sign-compare -DPVA_HOST `
-        -include $portable `
+        -include $portable -include $compat `
         -DMPDEC_ALLOCATOR=pv_mp3_alloc -include (Join-Path $pico "picoamp\mp3_alloc_dispatch.h") `
         -I $pico -I $engine -I (Join-Path $engine "tjpgd") -I (Join-Path $fatfs "include") -I (Join-Path $fatfs "ff15\source") -I $mp3 `
         @sources -lm -o $exe
@@ -95,10 +111,10 @@ try {
     $firmware = [IO.File]::ReadAllBytes((Join-Path $pico "build\explorer.bin"))
     $menu = [IO.File]::ReadAllBytes((Join-Path $root "msx\dist\menu.rom"))
     $player = [IO.File]::ReadAllBytes($rom)
-    # PICOAMP.ROM of upstream release 1.5 (tag 1.5, a1a8c06), Jzzy-dev/msx-picoplay-picoamp
-    $releaseSha = "BFC17B426EED70788FFC10D53D7EC9DC2125E3AF9A185300BD9ED035D427B40E"
+    # PICOAMP.ROM of upstream main acb93df (v1.8 release 5f6083f plus the clock-bars fix), Jzzy-dev/msx-picoplay-picoamp
+    $releaseSha = "9D06F5C384E32E7655CD8E2EDF615016AFADC0F5767B713B219E9CDC17D8F0A7"
     if ((Get-FileHash -LiteralPath $rom -Algorithm SHA256).Hash -ne $releaseSha) {
-        throw "resources\PICOAMP.ROM is not the PicoAmp 1.5 ROM"
+        throw "resources\PICOAMP.ROM is not the PicoAmp 1.8 ROM"
     }
     $external = New-Object byte[] 8192
     $external[0] = 65; $external[1] = 66; $external[2] = 16; $external[3] = 64; $external[16] = 201
@@ -133,7 +149,7 @@ try {
             $offset = [BitConverter]::ToUInt32($image, $pos + 76)
             if ($mapper -eq 24) {
                 $found++
-                $label = "PicoAmp 1.5 by Jzzy"
+                $label = "PicoAmp 1.8 by Jzzy"
                 if ($size -ne 65536 -or [Text.Encoding]::ASCII.GetString($image, $pos, $label.Length) -ne $label -or $image[$pos + $label.Length] -ne 0) {
                     throw "Invalid PicoAmp record"
                 }

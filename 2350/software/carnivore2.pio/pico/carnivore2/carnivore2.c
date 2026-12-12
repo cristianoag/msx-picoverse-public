@@ -72,10 +72,16 @@ static sunrise_ide_t ide;
 // The MSX is "quiet" when none of these were touched for QUIET_US. The flash
 // write-back only runs then, because a sector commit stalls the bus for tens
 // of milliseconds.
-#define QUIET_US            200000u
+#define QUIET_US            1000000u
 #define COMMIT_SPACING_US   25000u
 static uint32_t last_activity_us;
 static uint32_t next_commit_us;
+
+// Cartridge memory cycles seen by the bus loop. A flash commit holds /WAIT for
+// tens of milliseconds, which a real MSX does not survive (DRAM refresh stops),
+// so any read or write of the slot postpones the write-back.
+static uint32_t bus_events;
+static uint32_t bus_events_seen;
 
 static inline void __not_in_flash_func(touch_activity)(void)
 {
@@ -558,7 +564,10 @@ static inline void __not_in_flash_func(service_memory_writes)(void)
     uint16_t addr;
     uint8_t data;
     while (pio_try_get_write(&addr, &data))
+    {
+        bus_events++;
         c2_mem_write(&c2, addr, data);
+    }
 }
 
 static inline void __not_in_flash_func(service_io)(void)
@@ -584,6 +593,12 @@ static inline void __not_in_flash_func(housekeeping)(void)
     // Delayed reconfiguration armed for the opcode fetch at address 0 (JP 0 / RST 0 / reset).
     if (c2_wants_fetch_zero(&c2) && !gpio_get(PIN_RD) && (gpio_get_all() & 0xFFFFu) == 0u)
         c2_fetch_zero(&c2);
+
+    if (bus_events != bus_events_seen)
+    {
+        bus_events_seen = bus_events;
+        touch_activity();
+    }
 
     if (c2s_has_work())
     {
@@ -619,6 +634,7 @@ static void __no_inline_not_in_flash_func(bus_loop)(void)
             if ((io->fstat & io_empty) != io_empty) service_io();
 
             c2.last_page = (uint8_t)(addr >> 14);
+            bus_events++;
 
             const c2_fast_t *page = c2_fast_get(&c2, addr);
             uint8_t data = 0xFFu;

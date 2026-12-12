@@ -1,5 +1,10 @@
 # Change Log
 
+## PicoVerse 2350 Carnivore2 v1.02
+
+- Bumped the Carnivore2 version to v1.02 (top-level `Makefile` and `tool/Makefile`, `carnivore2.exe` banner).
+- `carnivore2.c`: the flash write-back now waits for the cartridge slot itself to be idle. Memory reads and writes of the slot count as activity (`bus_events`) and the quiet period before a commit is 1 s (was 200 ms, and only flash/EEPROM/mapper writes counted). A sector commit holds `/WAIT` for tens of milliseconds, which could crash real MSX computers while C2MAN was still accessing the cartridge (games added twice to the directory).
+
 ## PicoVerse 2350 Carnivore2 v1.01
 
 - Bumped the Carnivore2 version to v1.01 (top-level `Makefile` and `tool/Makefile`, `carnivore2.exe` banner).

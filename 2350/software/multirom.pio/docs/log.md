@@ -1,5 +1,13 @@
 # Change Log
 
+## PicoVerse 2350 MultiROM v2.67
+
+- Updated the embedded Nextor 3 ROM from 3.0.0 to the official 128 KB `resources/Nextor-3.0.1.SunriseIDE.MasterOnly.ROM` (SunriseIDE-Nextor-driver release `v0.1.9-blueMSX-v0.1.5-Nextor-3.0.1`). Updated the generated header symbol, `-s3` menu name/help and related manuals; Nextor 2.1.4, `-a`, microSD/WiFi loaders and UF2 layouts are unchanged. Project version stays v2.67.
+- Regenerated `tool/src/nextor3.h` and rebuilt `tool/dist/multirom.exe`. Verified the official ROM/header SHA-256, unchanged tool version, `-s3`/alias, `-a`, `-a -w` and mixed Nextor/scanned-ROM UF2 names, record fields and exact payloads. Firmware and menu are unchanged; hardware boot not tested.
+- Added `make romupdate` to the aggregate Makefile: runs `../tools/gen_romdb.py` (`PYTHON` overridable) to refresh the ROM mapper SHA1 database `tool/src/romdb.h`. The default `make` now runs it first (a failed download only warns and the committed header is used).
+- Refreshed `tool/src/romdb.h` with `make romupdate` (3555 entries, database timestamp 2026-12-11) and rebuilt `tool/dist/multirom.exe`.
+- Bumped the aggregate, MSX menu and PC tool versions to v2.67.
+
 ## PicoVerse 2350 MultiROM v2.66
 
 - Refreshed the ROM mapper SHA1 database (3363 entries, from the latest Vampier softwaredb) by re-running `gen_romdb.py`: `tool/src/romdb.h`.

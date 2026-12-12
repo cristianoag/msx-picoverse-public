@@ -47,6 +47,18 @@ static void PSG_writeIO(int *psg, uint8_t port, uint8_t data)
     (void)psg;
     psg_log[psg_writes++] = (uint16_t)((port << 8) | data);
 }
+// Immediate-mode behaviour of the production applier (paced replay is covered by psg_pcm.ps1).
+static void main_psg_apply_ring_locked(uint32_t budget)
+{
+    uint32_t tail = main_psg_write_ring_tail;
+    const uint32_t head = main_psg_write_ring_head;
+    while (tail != head && budget-- != 0u) {
+        uint16_t entry = main_psg_write_ring[tail];
+        PSG_writeIO(&main_psg_instance, (uint8_t)(entry >> 8), (uint8_t)entry);
+        tail = (tail + 1u) & MAIN_PSG_WRITE_RING_MASK;
+        main_psg_write_ring_tail = tail;
+    }
+}
 
 struct byte_buffer { uint8_t *bytes; };
 struct audio_buffer { struct byte_buffer *buffer; unsigned sample_count; };
@@ -242,11 +254,11 @@ static void test_rings(void)
     for (unsigned i = 0; i < 20; i++) {
         assert(fm_log[i] == (0x7c00 | i) && psg_log[i] == (0xa100 | i));
     }
-    msx_music_write_ring_tail = main_psg_write_ring_tail = 250;
+    msx_music_write_ring_tail = 250; main_psg_write_ring_tail = MAIN_PSG_WRITE_RING_MASK - 5u;
     msx_music_write_ring_head = main_psg_write_ring_head = 10;
     for (unsigned i = 0; i < 16; i++) {
         msx_music_write_ring[(250+i)&255] = (uint16_t)(0x7c00 | i);
-        main_psg_write_ring[(250+i)&255] = (uint16_t)(0xa100 | i);
+        main_psg_write_ring[(MAIN_PSG_WRITE_RING_MASK-5u+i)&MAIN_PSG_WRITE_RING_MASK] = (uint16_t)(0xa100 | i);
     }
     refill_ring = true;
     msx_music_drain_write_ring(); msx_music_drain_psg_write_ring();

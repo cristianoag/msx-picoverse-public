@@ -86,8 +86,8 @@ static const char *rom_types[] = {
 #define ROM_TYPE_MANBOW2 14
 
 #define NEXTOR_ROM               ___resources_Nextor_2_1_4_SunriseIDE_MasterOnly_ROM
-#define NEXTOR3_ROM              ___resources_Nextor_3_0_0_SunriseIDE_MasterOnly_ROM
-#define NEXTOR3_SUNRISE_LABEL    "Nextor Sunrise 3.0.0"
+#define NEXTOR3_ROM              ___resources_Nextor_3_0_1_SunriseIDE_MasterOnly_ROM
+#define NEXTOR3_SUNRISE_LABEL    "Nextor Sunrise 3.0.1"
 #define NEXTOR_KERNEL_ROM_SIZE   (128u * 1024u)
 
 #define MAPPER_DESCRIPTION_COUNT (sizeof(MAPPER_DESCRIPTIONS) / sizeof(MAPPER_DESCRIPTIONS[0]))
@@ -851,7 +851,7 @@ int main(int argc, char *argv[])
         uint32_t base_offset = CONFIG_RECORD_SIZE;
         const char *sunrise_name;
         if (nextor3) {
-            // Nextor 3.0.0 kernel on the same Sunrise IDE (USB) loaders as -s/-m.
+            // Nextor 3.0.1 kernel on the same Sunrise IDE (USB) loaders as -s/-m.
             sunrise_name = with_mapper ? NEXTOR3_SUNRISE_LABEL "+Mapper" : NEXTOR3_SUNRISE_LABEL;
         } else {
             sunrise_name = with_mapper ? "Nextor Sunrise+Mapper" : "Nextor Sunrise IDE";

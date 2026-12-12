@@ -78,6 +78,7 @@ bool pva_dec_active(void);
 int  pva_dec_step(void);
 int  pva_dec_seek(uint32_t seconds);
 uint32_t pva_dec_elapsed(void);
+uint32_t pva_dec_elapsed_ms(void);
 void pva_dec_set_volume(uint8_t vol);     // 0..100
 void pva_dec_set_balance(uint8_t bal);    // 0 left .. 50 centre .. 100 right
 void pva_dec_vu(uint8_t *l, uint8_t *r);
@@ -92,6 +93,10 @@ uint8_t pva_dec_last_fresult(void);
 #define PVA_FN_TCPSEND      17u
 #define PVA_FN_TCPRCV       18u
 #define PVA_FN_DNS          206u
+#define PVA_FN_UDPOPEN      8u      // (the Sonos search: SSDP over UDP)
+#define PVA_FN_UDPCLOSE     9u
+#define PVA_FN_UDPSEND      11u
+#define PVA_FN_UDPRCV       12u
 #define PVA_RC_NO_FREE_CONN 9u      // UNAPI ERR_NO_FREE_CONN
 typedef struct pva_esp_slot
 {
@@ -123,6 +128,8 @@ uint8_t *pva_net_spare(size_t *size);   // stream RAM the ring does not use
 void   pva_net_lend_tls(bool on);     // a web request borrows the stream's TLS connection (the ESP-01 has one)
 bool   pva_net_tls_free(void);        // the stream holds none now
 bool   pva_net_is_tls(void);          // the stream's URL is https
+void   *pva_net_ring_borrow(size_t n, bool make_room);  // the ring's end for a stream that needs little of it (NULL: no); pva_net_ring_return()
+void    pva_net_ring_return(void);
 void   *pva_net_spare_take(size_t n);   // a piece of it for good (NULL: none left)
 void   *pva_net_ring_idle(size_t n);     // the stream ring while no stream plays (covers): NULL else
 #define PVA_ART_KEEP (48u * 1024u)       // stream RAM kept for the covers' online part (a big stream RAM only)
@@ -152,11 +159,19 @@ const char *pva_dir_uuid(uint16_t i);
 uint16_t    pva_dir_num(uint16_t i);  // bitrate (stations) or station count (countries)
 void        pva_dir_click(const char *uuid);
 void        pva_dir_urlenc(char *out, size_t size, const char *s);
+void        pva_dir_clear(void);                // the results emptied (a list made here: the Sonos rooms)
+bool        pva_dir_add(const char *name, const char *url);   // a station added to them (false: no room)
+void        pva_dir_sort(void);                 // by name (folders first: extra "d...")
+bool        pva_dir_add_entry(const char *name, const char *url, const char *extra, uint16_t num);   // (extra: uuid's place)
 uint8_t    *pva_dir_cache(size_t *size);    // RAM the engine may use to keep a list
 
 // stream input for the decoder (pva_decode.c)
 int  pva_dec_open_stream(pva_track_info_t *info);       // MP3 from pva_net_read()
 bool pva_dec_is_stream(void);
+int  pva_dec_open_remote(pva_track_info_t *info);       // a song from a music server (pva_net_start_file): MP3 or WAV, its length, seeking
+bool pva_dec_is_remote(void);
+bool pva_dec_remote_want(uint32_t *at);                 // the song is to come again from this byte (true once)
+bool pva_dec_take_info(void);                           // its tags and length are known now (true once)
 void pva_dec_frame_info(pva_track_info_t *info);        // rate/channels/bitrate of the last frame
 
 // network streams (pva_net.c)
@@ -185,11 +200,15 @@ void   pva_net_stop(void);
 void   pva_net_poll(void);
 bool   pva_net_active(void);
 size_t pva_net_read(uint8_t *dst, size_t n);    // audio bytes from the buffer
+int    pva_net_start_file(const char *url, uint32_t from);   // a song from a music server, from this byte (Range)
+uint32_t pva_net_file_total(void);              // its length (0: not known yet)
+bool   pva_net_file_done(void);                 // all of it is in the buffer (or was)
 size_t pva_net_buffered(void);
 size_t pva_net_capacity(void);
 bool   pva_net_ended(void);                     // failed for good and the buffer is empty
 const pva_net_stats_t *pva_net_stats(void);
 const char *pva_net_station(void);              // icy-name (or "")
+uint8_t     pva_net_picoamp(void);    // the station is PicoAmp for Windows (the MSX link): 1 its sound, 2 its screen (0 no): the keys go to it
 const char *pva_net_stream_title(void);         // StreamTitle (or "")
 const char *pva_net_host(void);
 
@@ -204,6 +223,9 @@ void pva_viz_init(void);
 void pva_viz_feed(const int16_t *stereo, uint32_t frames, uint32_t rate);
 void pva_viz_poll(bool playing);
 void pva_viz_get(uint8_t *levels, uint8_t *peaks, uint8_t *vu_lr);
+// the bars from elsewhere (the MSX link's screen: the PC's): levels 0..31 (PVA_VIZ_BANDS), VU, 64 scope samples;
+// shown for 0.5 s; the arrays stay the caller's (they are read until then)
+void pva_viz_set(const uint8_t *levels, const uint8_t *vu_lr, const int8_t *scope);
 
 // streaming JSON (pva_json.c)
 #define PVA_JSON_DEPTH      6
@@ -239,6 +261,8 @@ typedef bool (*pva_web_body_fn)(const uint8_t *p, size_t n);   // true: enough
 typedef void (*pva_web_done_fn)(bool ok);
 bool     pva_web_init(void);
 int      pva_web_get(const char *url, pva_web_body_fn body, pva_web_done_fn done);
+// a SOAP request (POST, text/xml): action and body stay the caller's until 'done'
+int      pva_web_soap(const char *url, const char *action, const char *body, size_t len, pva_web_body_fn bodyfn, pva_web_done_fn done);
 void     pva_web_poll(void);
 bool     pva_web_busy(void);
 void     pva_web_abort(void);
@@ -317,13 +341,36 @@ void pva_reply_patch16(uint32_t at, uint16_t v);   // a u16 at that place of the
 // helpers
 int  pva_kind_from_name(const char *name);   // PVA_DE_xxx or 0
 void pva_copy_ascii(char *dst, size_t size, const char *src, size_t src_len);
+// the MSX's own accented letters (PVA_C_CHARSET 1): the folding keeps them as Latin-1 (0xC0-0xFF:
+// folding again gives the same); text for the MSX becomes its codes there
+extern bool pva_msx_chars;
+size_t pva_to_msx(char *dst, size_t size, const char *src, size_t n);     // the text for the MSX (any of the three)
+size_t pva_to_utf8(char *dst, size_t size, const char *src);              // for the web and the card
 
+// Sonos speakers in the network (pva_sonos.c): the rooms (a search), and one room as the MSX link's
+// screen: pva_net plays "sonos://<ip>:<port>/<RINCON id>#<room>" as such a station
+void        pva_sonos_init(void);               // (before pva_dir_init: its UDP slot from the spare RAM)
+int         pva_sonos_search(void);             // the rooms into pva_dir's results: PVA_E_BUSY, then pva_sonos_state()
+uint8_t     pva_sonos_state(void);              // PVA_DIRS_xxx of the search
+uint8_t     pva_sonos_error(void);              // PVA_NERR_xxx
+void        pva_sonos_cancel(void);
+bool        pva_sonos_url(const char *u);       // a sonos:// address
+int         pva_sonos_start(const char *u);     // (pva_net_start)
+void        pva_sonos_stop(void);
+bool        pva_sonos_on(void);                 // a room plays
+size_t      pva_sonos_read(uint8_t *dst, size_t n);   // its screen's lines, as the PC's /screen sends them
+void        pva_sonos_key(const char *k);       // a key, as the MSX link's (/cmd?k=...)
+void        pva_sonos_poll(void);
+pva_esp_slot_t *pva_sonos_udp(void);            // the search's UDP slot (Network's search borrows it)
+void        pva_sonos_udp_back(void);
+uint8_t    *pva_net_sonos_mem(size_t *size);    // the stream ring while a room plays (no sound comes)
 // covers (pva_art.c)
 bool    pva_art_init(void);
 void    pva_art_track(const char *fatfs_path, uint32_t pic_pos, uint32_t pic_len, const char *artist, const char *album, const char *title);
 void    pva_art_none(void);
 void    pva_art_station(const char *url, const char *uuid, const char *name);
 void    pva_art_song(const char *artist, const char *title);
+void    pva_art_song_direct(const char *img_url);    // the song's cover at this address (80 x 80 JPEG, no proxy): the MSX link
 bool    pva_art_online(void);
 uint8_t *pva_art_borrow(size_t *n);     // the covers' memory for the pictures (NULL: none); covers stop
 void    pva_art_giveback(void);         // and back: the cover of what plays is made again
@@ -351,11 +398,28 @@ typedef struct
     uint32_t    pos, len;           // a file: where the JPEG is in it (len 0: all of it)
     const uint8_t *p;               // a picture in memory (len bytes)
 } pva_art_src_t;
-bool    pva_art_source(pva_art_src_t *s);   // false: no cover (or one in the making)
+bool    pva_art_source(pva_art_src_t *s);
+void    pva_art_recount(void);              // the card's copies counted again (kept to [cover] keeplogos, keepcovers)   // false: no cover (or one in the making)
 
 void    pva_art_poll(void);
 int     pva_art_cmd(uint8_t code, const uint8_t *args);
 uint8_t pva_art_state(void);
 uint8_t pva_art_gen(void);
+
+// ---------------------------------------------------------------- Network (pva_media.c)
+int         pva_media_search(const char *pc);   // PVA_E_BUSY: the sources are looked for (pc: "http://ip:port" of PicoAmp for Windows, or "")
+int         pva_media_open(uint8_t i);          // a source's top folder, into the directory's results: PVA_E_BUSY
+int         pva_media_enter(const char *id, const char *name);
+int         pva_media_up(void);                 // PVA_E_RANGE: at the source's top
+int         pva_media_next(void);               // the folder's next page, added
+bool        pva_media_more(void);               // the folder has more than the list
+void        pva_media_poll(void);
+void        pva_media_cancel(void);
+uint8_t     pva_media_state(void);              // PVA_DIRS_xxx
+uint8_t     pva_media_error(void);
+bool        pva_media_valid(void);              // the sources are known (the work memory kept)
+uint8_t     pva_media_count(void);
+const char *pva_media_name(uint8_t i);
+void        pva_media_where(char *out, size_t n);  // "Source/Folder/..."
 
 #endif

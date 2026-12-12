@@ -80,9 +80,14 @@ static char     given_station[PVA_ST_ALBUM_LEN];
 // internet radio: virtual folders over the Radio Browser directory
 #define RADIO_ENTRY     "Internet radio"
 #define RADIO_PATH      "/" RADIO_ENTRY
-enum { V_CARD, V_HOME, V_COUNTRIES, V_GENRES, V_DECADES, V_STATIONS, V_FAVS };
+enum { V_CARD, V_HOME, V_COUNTRIES, V_GENRES, V_DECADES, V_STATIONS, V_FAVS, V_NET, V_NDIR };
+#define NET_ENTRY       "Network"           // the music of other computers in the house (pva_media.c)
+#define NET_PATH        "/" NET_ENTRY
+#define NET_MORE        "More..."
+#define NETFILE         '\x1e'              // a play list entry: a song of Network (its address, name, artist, album)
 #define FAV_FILE        "/RADIOFAV.M3U"     // favourites (PicoPlay writes it through SymbOS)
 #define FAV_FOLDER      "Favourites"
+#define SONOS_FOLDER    "Sonos"             // the Sonos rooms of the network (pva_sonos.c), a station list
 #define PAGE_STATIONS   60u
 #define MORE_ENTRY      "More stations..."
 static char     st_query[200];      // the station list's query, for "more"
@@ -96,6 +101,9 @@ static uint8_t  want_level, want_parent;
 static char     want_title[48];
 static uint8_t  dstate, derr;       // PVA_ST_DIR_STATE / DIR_ERR
 static uint16_t ccache_n;           // countries kept in pva_dir_cache()
+static bool     sonos_wait;         // the Sonos rooms are searched (pva_sonos.c: its memory is pva_dir_cache())
+static bool     media_wait;         // Network: its sources are searched or a folder is asked for (pva_media.c, the same memory)
+static bool     net_entry;          // the root listing has NET_ENTRY (after RADIO_ENTRY)
 
 // ---------------------------------------------------------------- helpers
 static void fs_refresh(void)
@@ -157,6 +165,13 @@ static void set_reply_byte(uint8_t b)
 
 static void set_reply_str(const char *s)
 {
+    // (the MSX's accented letters: its codes; else as it is)
+    if (pva_msx_chars && reply_len < PVA_REPLY_SIZE - 1)
+    {
+        reply_len += (uint32_t)pva_to_msx((char *)reply + reply_len, PVA_REPLY_SIZE - reply_len, s, strlen(s));
+        set_reply_byte(0);
+        return;
+    }
     while (*s && reply_len < PVA_REPLY_SIZE - 1) reply[reply_len++] = (uint8_t)*s++;
     set_reply_byte(0);
 }
@@ -240,6 +255,21 @@ static int read_dir(const char *path)
         dir_count++;
         radio_entry = true;
     }
+    net_entry = false;
+    if (!path[0] && pva_dir_available() && pva_hal_net_present() && dir_pool_used + sizeof NET_ENTRY <= DIR_POOL)
+    {
+        // Network next
+        uint16_t at = radio_entry ? 1u : 0u;
+        if (dir_count >= DIR_MAX) dir_count--;
+        memmove(dir_ent + at + 1, dir_ent + at, (dir_count - at) * sizeof(dent_t));
+        dir_ent[at].type = PVA_DE_DIR;
+        dir_ent[at].size = 0;
+        dir_ent[at].name = (uint16_t)dir_pool_used;
+        memcpy(dir_pool + dir_pool_used, NET_ENTRY, sizeof NET_ENTRY);
+        dir_pool_used += sizeof NET_ENTRY;
+        dir_count++;
+        net_entry = true;
+    }
     if (path != cur_dir)
         snprintf(cur_dir, sizeof cur_dir, "%s", path);
     vlevel = V_CARD;
@@ -249,7 +279,7 @@ static int read_dir(const char *path)
 }
 
 // ---------------------------------------------------------------- internet radio
-static const char *const home_names[] = { FAV_FOLDER, "Top stations", "Most voted", "Trending now", "By country", "By genre", "By decade" };
+static const char *const home_names[] = { FAV_FOLDER, "Top stations", "Most voted", "Trending now", "By country", "By genre", "By decade", SONOS_FOLDER };
 static const char *const home_order[] = { "clickcount", "votes", "clicktrend" };
 static const char *const genres[] = {
     "pop", "rock", "classic rock", "hard rock", "metal", "punk", "alternative", "indie", "jazz", "smooth jazz",
@@ -276,8 +306,11 @@ static void v_begin(uint8_t level, const char *title)
     memcpy(dir_pool, "..", 3);
     dir_pool_used = 3;
     if (level == V_HOME) snprintf(cur_dir, sizeof cur_dir, "%s", RADIO_PATH);
+    else if (level == V_NET) snprintf(cur_dir, sizeof cur_dir, "%s", NET_PATH);
+    else if (level == V_NDIR) snprintf(cur_dir, sizeof cur_dir, "%s/%s", NET_PATH, title);
     else snprintf(cur_dir, sizeof cur_dir, "%s/%s", RADIO_PATH, title);
     radio_entry = false;
+    net_entry = false;
     dir_open = true;
 }
 
@@ -371,6 +404,26 @@ static void v_build(uint8_t level)
             v_begin(V_FAVS, FAV_FOLDER);
             fav_build();
             break;
+        case V_NET:
+            v_begin(V_NET, "");
+            for (uint8_t i = 0; i < pva_media_count(); i++) v_add(pva_media_name(i), PVA_DE_DIR, 0);
+            break;
+        case V_NDIR:
+        {
+            char where[PATH_MAX_LEN - sizeof NET_PATH];
+            pva_media_where(where, sizeof where);
+            v_begin(V_NDIR, where);
+            for (uint16_t i = 0; i < pva_dir_count(); i++)
+            {
+                const char *x = pva_dir_uuid(i);
+                uint8_t t = x[0] == 'd' ? PVA_DE_DIR : x[1] == 'W' ? PVA_DE_WAV : PVA_DE_MP3;
+                uint16_t before = dir_count;
+                v_add(pva_dir_name(i), t, (uint32_t)pva_dir_num(i) * 1024u);
+                if (dir_count == before) v_add("?", t, 0);      // (one for each: the list's entries are the results')
+            }
+            if (pva_media_more()) v_add(NET_MORE, PVA_DE_DIR, 0);
+            break;
+        }
     }
     v_end();
 }
@@ -446,6 +499,50 @@ static int radio_more(void)
 static void radio_poll(void)
 {
     pva_dir_poll();
+    pva_sonos_poll();
+    pva_media_poll();
+    if (media_wait)
+    {
+        uint8_t st = pva_media_state();
+        if (st == PVA_DIRS_LOADING) return;
+        media_wait = false;
+        if (st == PVA_DIRS_DONE)
+        {
+            dstate = PVA_DIRS_DONE;
+            v_build(want_level);
+            pva_log("network: %u in the list", (unsigned)(dir_count - 1u));
+        }
+        else
+        {
+            dstate = PVA_DIRS_FAILED;
+            derr = pva_media_error() ? pva_media_error() : PVA_NERR_TIMEOUT;
+            // (a folder's entries were the results: the list is ".." alone now)
+            if (vlevel == V_NDIR && !pva_dir_count()) { char t[sizeof cur_dir]; snprintf(t, sizeof t, "%s", cur_dir + sizeof NET_PATH); v_begin(V_NDIR, t); v_end(); }
+            status_dirty = true;
+        }
+        return;
+    }
+    if (sonos_wait)
+    {
+        uint8_t st = pva_sonos_state();
+        if (st == PVA_DIRS_LOADING) return;
+        sonos_wait = false;
+        if (st == PVA_DIRS_DONE)
+        {
+            dstate = PVA_DIRS_DONE;
+            vparent = V_HOME;
+            st_more = false;
+            v_build(V_STATIONS);
+            pva_log("radio: %u in Sonos", (unsigned)(dir_count - 1u));
+        }
+        else
+        {
+            dstate = PVA_DIRS_FAILED;
+            derr = pva_sonos_error() ? pva_sonos_error() : PVA_NERR_TIMEOUT;
+            status_dirty = true;
+        }
+        return;
+    }
     if (!dir_wait) return;
     uint8_t st = pva_dir_state();
     if (st == PVA_DIRS_DONE)
@@ -465,6 +562,8 @@ static void radio_poll(void)
 
 static void radio_stop_wait(void)
 {
+    if (media_wait) { pva_media_cancel(); media_wait = false; dstate = PVA_DIRS_IDLE; status_dirty = true; }
+    if (sonos_wait) { pva_sonos_cancel(); sonos_wait = false; dstate = PVA_DIRS_IDLE; status_dirty = true; }
     if (!dir_wait) return;
     pva_dir_cancel();
     dir_wait = false;
@@ -472,15 +571,68 @@ static void radio_stop_wait(void)
     status_dirty = true;
 }
 
+static int net_wait(int r, uint8_t level);
+static int net_search(void);
+
 static int radio_parent(void)
 {
     radio_stop_wait();
     switch (vlevel)
     {
         case V_HOME:      return read_dir("");
+        case V_NET:       return read_dir("");
+        case V_NDIR:
+        {
+            if (!pva_media_valid()) return net_search();     // (its memory was used for something else)
+            int r = pva_media_up();
+            if (r == PVA_E_RANGE) { if (pva_media_valid()) { v_build(V_NET); return PVA_OK; } return net_search(); }
+            return net_wait(r, V_NDIR);
+        }
         case V_STATIONS:  v_build(vparent == V_COUNTRIES && !ccache_n ? V_HOME : vparent); return PVA_OK;
         default:          v_build(V_HOME); return PVA_OK;
     }
+}
+
+// ---------------------------------------------------------------- Network
+static void net_pc(char *out, size_t n);
+
+// a Network job runs: its list when it is done (radio_poll)
+static int net_wait(int r, uint8_t level)
+{
+    if (r != PVA_E_BUSY) { dstate = PVA_DIRS_FAILED; derr = PVA_NERR_NOWIFI; status_dirty = true; return r == PVA_OK ? PVA_E_STATE : r; }
+    want_level = level;
+    media_wait = true;
+    dstate = PVA_DIRS_LOADING;
+    derr = 0;
+    status_dirty = true;
+    return PVA_E_BUSY;
+}
+
+// Network: the sources are searched (PicoAmp for Windows, the media servers), then their list
+static int net_search(void)
+{
+    radio_stop_wait();
+    ccache_n = 0;                       // (its memory is Network's now: the countries are asked again)
+    char pc[80];
+    net_pc(pc, sizeof pc);
+    return net_wait(pva_media_search(pc), V_NET);
+}
+
+// Internet radio/Sonos: the rooms are searched, then a station list as the directory's
+static int sonos_fetch(void)
+{
+    radio_stop_wait();
+    ccache_n = 0;                       // (its memory is the search's now: the countries are asked again)
+    int r = pva_sonos_search();
+    if (r != PVA_E_BUSY) { dstate = PVA_DIRS_FAILED; derr = PVA_NERR_NOWIFI; status_dirty = true; return r; }
+    want_level = V_STATIONS;
+    want_parent = V_HOME;
+    snprintf(want_title, sizeof want_title, "%s", SONOS_FOLDER);
+    sonos_wait = true;
+    dstate = PVA_DIRS_LOADING;
+    derr = 0;
+    status_dirty = true;
+    return PVA_E_BUSY;
 }
 
 static int radio_enter(uint16_t idx)
@@ -489,6 +641,14 @@ static int radio_enter(uint16_t idx)
     const char *nm = dir_pool + dir_ent[idx].name;
     switch (vlevel)
     {
+        case V_NET:
+            radio_stop_wait();
+            if (!pva_media_valid()) return net_search();
+            return net_wait(pva_media_open((uint8_t)(idx - 1u)), V_NDIR);
+        case V_NDIR:
+            radio_stop_wait();
+            if (idx - 1u >= pva_dir_count()) return pva_media_more() ? net_wait(pva_media_next(), V_NDIR) : PVA_E_RANGE;
+            return net_wait(pva_media_enter(pva_dir_url((uint16_t)(idx - 1u)), pva_dir_name((uint16_t)(idx - 1u))), V_NDIR);
         case V_HOME:
         {
             unsigned i = idx - 1u;
@@ -504,6 +664,7 @@ static int radio_enter(uint16_t idx)
                 if (ccache_n) { v_build(V_COUNTRIES); return PVA_OK; }
                 return radio_fetch(V_COUNTRIES, V_HOME, "By country", "");
             }
+            if (i == 7) return sonos_fetch();
             v_build(i == 5 ? V_GENRES : V_DECADES);
             return PVA_OK;
         }
@@ -624,6 +785,11 @@ static int cmd_dir_open(void)
     {
         if (!normalise_path(path, sizeof path, (const char *)args)) return PVA_E_ARGS;
         radio_stop_wait();
+        if (!strcmp(path, NET_PATH) && pva_dir_available() && pva_hal_net_present())
+        {
+            if (vlevel == V_NET || (vlevel == V_NDIR && pva_media_valid())) { v_build(V_NET); reply_dir_header(); return PVA_OK; }
+            return net_search();
+        }
         if (!strcmp(path, RADIO_PATH) && pva_dir_available())
         {
             v_build(V_HOME);
@@ -656,6 +822,12 @@ static int cmd_dir_enter(void)
         reply_dir_header();
         return PVA_OK;
     }
+    if (net_entry && idx == (radio_entry ? 1u : 0u))
+    {
+        int r = net_search();
+        if (r == PVA_OK) reply_dir_header();
+        return r;
+    }
     if (dir_ent[idx].type == PVA_DE_PARENT)
     {
         snprintf(path, sizeof path, "%s", cur_dir);
@@ -686,6 +858,7 @@ static int cmd_dir_read(void)
         const dent_t *e = &dir_ent[i];
         char shown[PVA_NAME_MAX + 1];
         pva_copy_ascii(shown, sizeof shown, dir_pool + e->name, 255);
+        pva_to_msx(shown, sizeof shown, shown, strlen(shown));      // (the MSX's letters, or plain ones)
         uint8_t l = (uint8_t)strlen(shown);
         if (reply_len + 6u + l > PVA_REPLY_SIZE) break;
         uint32_t size = e->size;
@@ -870,6 +1043,39 @@ static void fav_build(void)
     f_close(m3u_file);
 }
 
+static void link_base(char *o, size_t n);
+static uint8_t link_now(void);
+// PicoAmp for Windows' address: [network] pc = in PICOAMP.INI ("192.168.1.20", ":8765" or a URL), else
+// the MSX link that plays, else a favourite on its port (8765: "http://192.168.1.20:8765/screen")
+static void net_pc(char *out, size_t n)
+{
+    char v[80];
+    out[0] = 0;
+    if (pva_cfg_get("network.pc", v, sizeof v) && v[0])
+    {
+        const char *h = strstr(v, "://") ? strstr(v, "://") + 3 : v;
+        size_t k = strcspn(h, "/");
+        snprintf(out, n, "http://%.*s%s", (int)k, h, memchr(h, ':', k) ? "" : ":8765");
+        return;
+    }
+    if (link_now()) { link_base(out, n); return; }
+    char fp[PATH_MAX_LEN + 8];
+    if (!mounted && !do_mount()) return;
+    fatfs_path(fp, sizeof fp, FAV_FILE);
+    fs_refresh();
+    if (f_open(m3u_file, fp, FA_READ) != FR_OK) return;
+    memset(m3u_lr, 0, sizeof *m3u_lr);
+    m3u_lr->f = m3u_file;
+    char line[URL_MAX_LEN + 8];
+    while (!out[0] && read_line(m3u_lr, line, sizeof line))
+    {
+        char *p = strstr(line, "http://");
+        char *q = p ? strstr(p, ":8765/") : NULL;
+        if (q && !memchr(p + 7, '/', (size_t)(q - p - 7))) snprintf(out, n, "%.*s", (int)(q + 5 - p), p);
+    }
+    f_close(m3u_file);
+}
+
 // a station's address and name: entry 'idx' of the open list (a station
 // list or the favourites), or the stream that plays (0xFFFF)
 static int station_info(uint16_t idx, char *u, size_t usize, char *nm, size_t nsize)
@@ -978,11 +1184,13 @@ static int cmd_fav_add(void)
     FRESULT fr = fav_scan(u, FA_READ | FA_WRITE | FA_OPEN_ALWAYS, &sc);
     if (fr != FR_OK) { last_fr = (uint8_t)fr; return PVA_E_IO; }
     if (sc.found) { f_close(m3u_file); return PVA_E_EXISTS; }
-    char add[URL_MAX_LEN + PVA_NAME_MAX + 32];
+    char add[URL_MAX_LEN + PVA_NAME_MAX * 3 + 32];
     size_t n = 0;
     if (!sc.size) n = (size_t)snprintf(add, sizeof add, "#EXTM3U\r\n");
     else if (!sc.last_eol) n = (size_t)snprintf(add, sizeof add, "\r\n");
-    n += (size_t)snprintf(add + n, sizeof add - n, "#EXTINF:-1,%s\r\n%s\r\n", nm, u);
+    char nm8[PVA_NAME_MAX * 3 + 1];
+    pva_to_utf8(nm8, sizeof nm8, nm);          // (the file: UTF-8)
+    n += (size_t)snprintf(add + n, sizeof add - n, "#EXTINF:-1,%s\r\n%s\r\n", nm8, u);
     if (sc.size + n > FAV_MAX) { f_close(m3u_file); return PVA_E_FULL; }
     UINT put = 0;
     if ((fr = f_lseek(m3u_file, sc.size)) != FR_OK) return fav_fail(fr);
@@ -1049,6 +1257,7 @@ static int cmd_cfg_load(void)
         }
     }
     pva_cfg_load(t, got);
+    pva_art_recount();
     pva_clock_enable();
     alarm_apply();
     pva_log("settings: %u bytes", (unsigned)got);
@@ -1115,7 +1324,7 @@ static void set_title_from_path(const char *path)
     memcpy(info.title, tmp, sizeof info.title);
 }
 
-static bool is_url(const char *p) { return !strncmp(p, "http://", 7) || !strncmp(p, "https://", 8); }
+static bool is_url(const char *p) { return !strncmp(p, "http://", 7) || !strncmp(p, "https://", 8) || pva_sonos_url(p); }
 
 static void split_stream_title(const char *t)
 {
@@ -1135,6 +1344,10 @@ static void split_stream_title(const char *t)
         info.artist[0] = 0;
     }
 }
+
+static bool link_mem(void);
+static bool ly_used;
+static void scr_reset(void);
 
 static int open_stream(const char *entry)
 {
@@ -1157,6 +1370,8 @@ static int open_stream(const char *entry)
     }
     int r = pva_net_start(u);
     if (r != PVA_OK) return r;
+    scr_reset();
+    if (ly_used) link_mem();                // (the words' memory now, while the ring is empty)
     if (uuid) pva_dir_click(uuid);          // Radio Browser counts the station's listeners
     pva_art_station(u, uuid, given_station);    // its logo (online: it comes when it comes)
     r = pva_dec_open_stream(&info);
@@ -1181,6 +1396,41 @@ static int open_stream(const char *entry)
     return PVA_OK;
 }
 
+// a song of Network: "address 1F name 1F artist 1F album" (its tags, length and format come with
+// its first bytes: pva_dec_take_info in the loop)
+static int open_remote(const char *entry)
+{
+    char u[URL_MAX_LEN + 1];
+    const char *f[3] = { "", "", "" };
+    size_t fl[3] = { 0, 0, 0 };
+    const char *sep = strchr(entry, STATION_SEP);
+    size_t n = sep ? (size_t)(sep - entry) : strlen(entry);
+    if (n > URL_MAX_LEN) return PVA_E_ARGS;
+    memcpy(u, entry, n);
+    u[n] = 0;
+    for (int i = 0; i < 3 && sep; i++)
+    {
+        f[i] = sep + 1;
+        sep = strchr(f[i], STATION_SEP);
+        fl[i] = sep ? (size_t)(sep - f[i]) : strlen(f[i]);
+    }
+    if (pva_net_active() && !pva_dec_is_remote()) pva_net_stop();
+    scr_reset();
+    int r = pva_net_start_file(u, 0);
+    if (r != PVA_OK) return r;
+    r = pva_dec_open_remote(&info);
+    if (r != PVA_OK) { pva_net_stop(); return r; }
+    given_station[0] = 0;
+    pva_copy_ascii(info.title, sizeof info.title, f[0], fl[0]);
+    pva_copy_ascii(info.artist, sizeof info.artist, f[1], fl[1]);
+    pva_copy_ascii(info.album, sizeof info.album, f[2], fl[2]);
+    pva_art_none();
+    buffering = true;
+    prefill = 16u * 1024u;
+    stream_underruns = 0;
+    return PVA_OK;
+}
+
 // the cover of what plays, again (the pictures gave the covers' memory back)
 void pva_cover_redo(void)
 {
@@ -1190,11 +1440,15 @@ void pva_cover_redo(void)
         pva_art_station(pva_net_url(), NULL, given_station);
         pva_art_song(info.artist, info.title);
     }
+    else if (pva_dec_is_remote()) pva_art_song(info.artist, info.title);
     else pva_art_track(pva_dec_path(), info.pic_pos, info.pic_len, info.artist, info.album, info.title);
 }
 
+static int open_remote(const char *entry);
+
 static int open_track(const char *path)
 {
+    if (path[0] == NETFILE) return open_remote(path + 1);
     if (is_url(path)) return open_stream(path);
     buffering = false;
     if (pva_net_active()) pva_net_stop();
@@ -1245,8 +1499,12 @@ static int play_pos(uint16_t pos)
     return r;
 }
 
+static void scr_reset(void);
+
 static void stop_playback(void)
 {
+    scr_reset();
+    pva_dec_set_volume(muted ? 0 : volume);   // (the MSX link's volume was the PC's: this one's again)
     pva_art_none();
     if (pva_dec_is_stream() || pva_net_active()) pva_net_stop();
     buffering = false;
@@ -1285,6 +1543,31 @@ static int cmd_play_index(void)
     if (idx >= dir_count) return PVA_E_RANGE;
     const dent_t *sel = &dir_ent[idx];
     char path[PATH_MAX_LEN + 1];
+    if (vlevel == V_NDIR && (sel->type == PVA_DE_MP3 || sel->type == PVA_DE_WAV))
+    {
+        // the folder's songs make the play list: address, name, artist, album
+        uint16_t n = pva_dir_count();
+        if (n + 1u + (pva_media_more() ? 1u : 0u) != dir_count || idx > n) return PVA_E_STATE;
+        stop_playback();
+        pl_clear();
+        pl_kind = 3;
+        uint16_t start = 0;
+        for (uint16_t i = 0; i < n; i++)
+        {
+            const char *x = pva_dir_uuid(i);
+            if (x[0] != 'f') continue;
+            char e[URL_MAX_LEN + 3 * PVA_ST_ALBUM_LEN + 8];
+            const char *alb = strchr(x + 2, '\x1f');
+            int al = alb ? (int)(alb - x - 2) : (int)strlen(x + 2);
+            snprintf(e, sizeof e, "%c%s%c%.*s%c%.*s%c%.*s", NETFILE, pva_dir_url(i), STATION_SEP, PVA_ST_ALBUM_LEN - 1, pva_dir_name(i),
+                     STATION_SEP, al < PVA_ST_ALBUM_LEN ? al : PVA_ST_ALBUM_LEN - 1, x + 2, STATION_SEP, PVA_ST_ALBUM_LEN - 1, alb ? alb + 1 : "");
+            if (i + 1u == idx) start = pl_count;
+            if (!pl_add(e)) break;
+        }
+        if (!pl_count) return PVA_E_STATE;
+        if (mode & PVA_MODE_SHUFFLE) { pl_shuffle(start); start = 0; }
+        return play_pos(start);
+    }
     if (sel->type == PVA_DE_URL && vlevel == V_STATIONS)
     {
         // the list's stations make the play list
@@ -1559,9 +1842,22 @@ void pva_engine_extra(uint8_t *out)
     pva_markets_state(&out[PVA_CK_MKT_STATE - PVA_CK_EXTRA]);
 }
 
+static bool link_plays(void);
+static void link_key(const char *k);
+static void link_base(char *o, size_t n);
+
 static int cmd_mode(void)
 {
     uint8_t m = args[0] & (PVA_MODE_REPEAT_ALL | PVA_MODE_SHUFFLE | PVA_MODE_REPEAT_ONE);
+    if (link_plays())
+    {
+        // the PC's shuffle and repeat (kept here too: the player shows them)
+        uint8_t rep = PVA_MODE_REPEAT_ALL | PVA_MODE_REPEAT_ONE;
+        if ((m ^ mode) & PVA_MODE_SHUFFLE) link_key((m & PVA_MODE_SHUFFLE) ? "shuffle&on=1" : "shuffle&on=0");
+        if ((m ^ mode) & rep) link_key((m & PVA_MODE_REPEAT_ONE) ? "repeat&on=2" : (m & PVA_MODE_REPEAT_ALL) ? "repeat&on=1" : "repeat&on=0");
+        mode = m;
+        return PVA_OK;
+    }
     bool was = mode & PVA_MODE_SHUFFLE, now = m & PVA_MODE_SHUFFLE;
     mode = m;
     if (pl_count && now && !was)
@@ -1649,6 +1945,721 @@ static int cmd_diag(void)
     return PVA_OK;
 }
 
+// ---------------------------------------------------------------- the MSX link
+// A station that is PicoAmp for Windows (its reply says X-PicoAmp: 1) plays what
+// that PC plays: pause, next, previous, seeking (by the difference: the station's
+// time is not the song's), shuffle and repeat go to it (GET <its address>/cmd?k=...,
+// one after the other through the web client), and a song's cover comes from it
+// (/cover.jpg, made for the MSX there).
+#define RK_MAX 4
+static char    rk_q[RK_MAX][16];
+static uint8_t rk_n;
+static uint32_t rk_title_gen;
+
+// the MSX link's sound is the PC's: no equalizer or balance here while it plays (the user's are kept
+// and come back after it; set meanwhile, they are kept for then)
+static bool    link_remote;
+static int8_t  user_eq[PVA_EQ_BANDS];
+static uint8_t user_balance = 50;
+
+static uint8_t link_now(void) { return state != PVA_STATE_STOPPED && pva_dec_is_stream() ? pva_net_picoamp() : 0; }
+
+static void link_sound(void)
+{
+    bool r = link_now() != 0;
+    if (r == link_remote) return;
+    link_remote = r;
+    if (r)
+    {
+        static const int8_t flat[PVA_EQ_BANDS];
+        pva_eq_get(user_eq);
+        user_balance = balance;
+        pva_eq_set(flat);
+        pva_dec_set_balance(50);
+    }
+    else
+    {
+        pva_eq_set(user_eq);
+        balance = user_balance;
+        pva_dec_set_balance(balance);
+    }
+    status_dirty = true;
+}
+
+// (the screen: also while the PC pauses)
+static bool link_plays(void)
+{
+    uint8_t k = pva_net_picoamp();
+    return (state == PVA_STATE_PLAYING || (state == PVA_STATE_PAUSED && k == 2)) && pva_dec_is_stream() && k;
+}
+
+// ---- its screen (X-PicoAmp: 2): no sound here, the PC's bars, song, time and state, as lines
+//   V<24 levels, '0' + 0..31><VU left, right><64 scope samples, ' ' + (s + 128) / 3>
+//   T <elapsed ms> <length s> <p playing | a paused | s stopped> [<volume> <muted 0/1>]
+//   S<artist> TAB <title> TAB <album>   (in the MSX's character set)
+//   L<s synced | p plain | i instrumental | n none | l looking | - nothing>  the words begin (rows follow)
+//   R<ms, -1 not synced> TAB <a row of words>                                one row (40 characters at most)
+//   L.                                                                       the words end
+#define LY_ROWS  200
+#define LY_POOL  6000
+typedef struct { int32_t ms; uint16_t off; uint8_t len; } ly_row_t;
+typedef struct
+{
+    ly_row_t row[LY_ROWS];
+    char     pool[LY_POOL];
+    uint16_t n, used;
+    uint8_t  state, gen;
+} lyr_t;
+static lyr_t *lyr;                  // (as the screen's)
+
+typedef struct
+{
+    uint8_t  lv[PVA_VIZ_BANDS], vu[2];
+    int8_t   scope[PVA_VIZ_WAVE];
+    char     t[PVA_ST_TITLE_LEN], a[PVA_ST_ARTIST_LEN], al[PVA_ST_ALBUM_LEN];
+    char     num[32];
+    uint8_t  kind, field;
+    uint16_t pos;
+    int32_t  el_ms;
+    uint32_t at;
+    uint16_t total;
+    bool     on, plays;
+    bool     has_c;                 // the PC says when its cover is made (C lines)
+    uint32_t cgen;
+    char     fmt[PVA_ST_FMT_TEXT_LEN];  // the PC's format line ("SPOTIFY 48.0KHZ")
+} scr_t;
+static scr_t *scr;                  // (the end of the stream ring, lent while the screen plays: no memory of its own)
+
+// ---- the words of what plays here (a file, a station): from LRCLIB, as PicoAmp for Windows has them
+//   /api/get?artist_name=&track_name=&album_name=&duration=   a file with its length
+//   /api/search?track_name=&artist_name= (q=)                 else, or when that found nothing: the best it finds
+// The reply is read as it comes (an answer of many songs is big): the first synced lyrics of the right length
+// end it; plain ones are kept until then. Its rows (40 characters, ASCII) go where the screen's go.
+#define LY_LINE  160
+typedef struct
+{
+    uint32_t hash;                  // the song looked for (0: none)
+    uint16_t want_s;                // its length (0: not known)
+    uint8_t  step;                  // 0 nothing to do, 1 ask /api/get, 2 ask /api/search, 3 asked
+    uint8_t  best;                  // what is in the rows: 0 nothing, 1 plain, 2 synced, 3 instrumental
+    uint8_t  cur;                   // the string being read: 0 another, 1 plain, 2 synced (rows reset)
+    bool     done, expect_key, in_str, is_key, esc;
+    uint8_t  depth, uhex, u8need;
+    uint32_t arr, ucp, u8cp;        // (arr: a bit per depth, 1 an array)
+    int32_t  obj_dur;               // the object's duration (-1: not given)
+    bool     obj_instr, arr_tried_search, untimed;
+    uint32_t retry_at;              // no answer: asked again from then (0: not)
+    char     key[24], num[12];
+    uint8_t  klen, nlen;
+    char     line[LY_LINE];
+    uint8_t  llen;
+    char     q[3][100];             // artist, title, album (URL-encoded on asking)
+} lyo_t;
+static lyo_t   *lyo;
+static bool     ly_fetching;        // a request of lyo's runs
+static uint32_t song_at_ms;         // when the station's song began (its title came)
+static bool     song_untimed;       // (its title was the stream's first: it began before, when is not known)
+static int32_t  ly_off_ms;          // the words' time moved (synced by hand, [ ])
+static int32_t  ly_nudge_ms;        // of it, by [ ] since (shown in the head)
+static bool     ly_used;            // the lyrics page was used: the words' memory is kept from a stream's start
+
+// (another stream, or none: the ring is the stream's again)
+static void scr_reset(void)
+{
+    if (ly_fetching) { pva_web_abort(); ly_fetching = false; }
+    scr = NULL;
+    lyr = NULL;
+    lyo = NULL;
+    pva_net_ring_return();
+}
+
+// the screen's, the words' memory: the end of the stream ring (lent while a file plays, or a stream that leaves room)
+static bool link_mem_room(bool make_room)
+{
+    if (scr) return true;
+    size_t a = (sizeof(scr_t) + 3u) & ~(size_t)3u, b = (sizeof(lyr_t) + 3u) & ~(size_t)3u;
+    uint8_t *m = pva_net_ring_borrow(a + b + sizeof(lyo_t), make_room);
+    if (!m) return false;
+    scr = (scr_t *)(void *)m;
+    lyr = (lyr_t *)(void *)(m + a);
+    lyo = (lyo_t *)(void *)(m + a + b);
+    lyr->gen = 1;
+    return true;
+}
+static bool link_mem(void) { return link_mem_room(false); }
+
+static uint32_t scr_elapsed(void)
+{
+    int32_t e = scr->el_ms + (scr->plays ? (int32_t)(pva_hal_millis() - scr->at) : 0);
+    if (e < 0) e = 0;
+    if (scr->total && e / 1000 > scr->total) e = scr->total * 1000;
+    return (uint32_t)e / 1000u;
+}
+
+static void link_base(char *o, size_t n);
+// the PC's cover of what plays, fetched again
+static void scr_cover(void)
+{
+    char u[URL_MAX_LEN + 32];
+    link_base(u, URL_MAX_LEN);
+    size_t l = strlen(u);
+    snprintf(u + l, sizeof u - l, "/cover.jpg?n=%u", (unsigned)++rk_title_gen);
+    pva_art_song_direct(u);
+}
+
+static void scr_line(void)
+{
+    switch (scr->kind)
+    {
+        case 'V':
+            if (scr->pos >= PVA_VIZ_BANDS + 2 + PVA_VIZ_WAVE) pva_viz_set(scr->lv, scr->vu, scr->scope);
+            break;
+        case 'L':
+            if (!lyr) break;
+            if (scr->num[0] == '.') { lyr->gen++; break; }          // (complete: the player takes them)
+            lyr->state = scr->num[0] == 's' ? PVA_LY_SYNCED : scr->num[0] == 'p' ? PVA_LY_PLAIN : scr->num[0] == 'i' ? PVA_LY_INSTRUMENTAL
+                       : scr->num[0] == 'n' ? PVA_LY_NOT_FOUND : scr->num[0] == 'l' ? PVA_LY_LOOKING : PVA_LY_NONE;
+            lyr->n = lyr->used = 0;
+            ly_off_ms = ly_nudge_ms = 0;
+            lyr->gen++;
+            break;
+        case 'R':
+            // (its text went to the pool as it came; here the row is counted)
+            if (lyr && scr->field == 1 && lyr->n < LY_ROWS)
+            {
+                ly_row_t *r = &lyr->row[lyr->n];
+                r->len = (uint8_t)(lyr->used - r->off);
+                lyr->n++;
+            }
+            break;
+        case 'T':
+        {
+            long e = 0, t = 0, v = -1, mu = 0;
+            char c = 's';
+            scr->num[scr->pos < sizeof scr->num ? scr->pos : sizeof scr->num - 1] = 0;
+            if (sscanf(scr->num, "%ld %ld %c %ld %ld", &e, &t, &c, &v, &mu) >= 2)
+            {
+                // (the PC's volume and mute: shown here, the MSX's own sound is off)
+                if (v >= 0 && v <= 100 && !(rk_n && !strncmp(rk_q[rk_n - 1], "vol&", 4))) { volume = (uint8_t)v; muted = mu != 0; }
+                scr->el_ms = (int32_t)e;
+                scr->at = pva_hal_millis();
+                scr->total = (uint16_t)(t > 65535 ? 65535 : t < 0 ? 0 : t);
+                scr->plays = c == 'p';
+                uint8_t ns = c == 'p' ? PVA_STATE_PLAYING : PVA_STATE_PAUSED;    // (stopped there: paused here, the station stays)
+                if (state != PVA_STATE_STOPPED && ns != state) state = ns;
+                status_dirty = true;
+            }
+            break;
+        }
+        case 'S':
+            if (strcmp(scr->t, info.title) || strcmp(scr->a, info.artist) || strcmp(scr->al, info.album))
+            {
+                memcpy(info.title, scr->t, sizeof info.title);
+                memcpy(info.artist, scr->a, sizeof info.artist);
+                memcpy(info.album, scr->al, sizeof info.album);
+                if (pva_sonos_on()) pva_art_song(info.artist, info.title);     // (a Sonos room: the song's cover online)
+                else if (!scr->has_c) scr_cover();      // (a PC without C lines: its cover now, may be the last one)
+                status_dirty = true;
+            }
+            break;
+        case 'C':
+        {
+            // the PC made the cover of what plays (a new one, or none: then the default picture)
+            scr->num[scr->pos < sizeof scr->num ? scr->pos : sizeof scr->num - 1] = 0;
+            uint32_t g = (uint32_t)strtoul(scr->num, NULL, 10);
+            if (!scr->has_c || g != scr->cgen)
+            {
+                scr->has_c = true;
+                scr->cgen = g;
+                scr_cover();
+            }
+            break;
+        }
+        case 'F':
+            scr->num[scr->pos < sizeof scr->fmt ? scr->pos : sizeof scr->fmt - 1] = 0;
+            if (strcmp(scr->fmt, scr->num)) { memcpy(scr->fmt, scr->num, sizeof scr->fmt); scr->fmt[sizeof scr->fmt - 1] = 0; status_dirty = true; }
+            break;
+    }
+}
+
+static void scr_byte(uint8_t c)
+{
+    if (c == '\n') { scr_line(); scr->kind = 0; return; }
+    if (!scr->kind)
+    {
+        scr->kind = c;
+        scr->pos = 0;
+        scr->field = 0;
+        scr->num[0] = 0;
+        if (c == 'S') { scr->t[0] = scr->a[0] = scr->al[0] = 0; }
+        return;
+    }
+    uint16_t i = scr->pos++;
+    switch (scr->kind)
+    {
+        case 'L':
+            if (i == 0) scr->num[0] = (char)c;
+            break;
+        case 'R':
+            if (!lyr || lyr->n >= LY_ROWS) break;
+            if (scr->field == 0)
+            {
+                if (c == '\t')
+                {
+                    scr->num[i < sizeof scr->num ? i : sizeof scr->num - 1] = 0;
+                    lyr->row[lyr->n].ms = (int32_t)atol(scr->num);
+                    lyr->row[lyr->n].off = lyr->used;
+                    scr->field = 1;
+                }
+                else if (i < sizeof scr->num - 1) scr->num[i] = (char)c;
+            }
+            else if (lyr->used < LY_POOL && lyr->used - lyr->row[lyr->n].off < 60) lyr->pool[lyr->used++] = (char)c;
+            break;
+        case 'V':
+            if (i < PVA_VIZ_BANDS) scr->lv[i] = (uint8_t)(c - '0');
+            else if (i < PVA_VIZ_BANDS + 2) scr->vu[i - PVA_VIZ_BANDS] = (uint8_t)(c - '0');
+            else if (i < PVA_VIZ_BANDS + 2 + PVA_VIZ_WAVE) scr->scope[i - PVA_VIZ_BANDS - 2] = (int8_t)((c - ' ') * 3 - 128);
+            break;
+        case 'T':
+        case 'C':
+        case 'F':
+            if (i < sizeof scr->num - 1) scr->num[i] = (char)c;
+            break;
+        case 'S':
+        {
+            if (c == '\t') { scr->field++; scr->pos = 0; break; }
+            char *f = scr->field == 0 ? scr->a : scr->field == 1 ? scr->t : scr->field == 2 ? scr->al : NULL;
+            size_t n = scr->field == 0 ? sizeof scr->a : scr->field == 1 ? sizeof scr->t : sizeof scr->al;
+            if (f && i + 1u < n) { f[i] = (char)c; f[i + 1] = 0; }
+            break;
+        }
+    }
+}
+
+// LYRICS: the words, the row of now, the rows asked for (see pva_proto.h)
+// a row of words (ASCII, at most 40), with its time
+static void ly_row(int32_t ms, const char *t, uint8_t n)
+{
+    if (lyr->n >= LY_ROWS || lyr->used + n > LY_POOL) return;
+    ly_row_t *r = &lyr->row[lyr->n++];
+    r->ms = ms;
+    r->off = lyr->used;
+    r->len = n;
+    memcpy(lyr->pool + lyr->used, t, n);
+    lyr->used = (uint16_t)(lyr->used + n);
+}
+
+// a line of the lyrics read: "[01:02.50] words" (synced) or "words"; long ones in rows of 40 (at the spaces)
+static void ly_line_done(void)
+{
+    char *t = lyo->line;
+    t[lyo->llen] = 0;
+    lyo->llen = 0;
+    int32_t ms = -1;
+    if (lyo->cur == 2)
+    {
+        // its time (the first of its tags); a line without one ("[ar: ...]", text) is not a sung one
+        bool any = false;
+        while (*t == '[')
+        {
+            unsigned m = 0, sec = 0, fr = 0, fd = 0;
+            const char *c = t + 1;
+            bool ok = *c >= '0' && *c <= '9';
+            while (*c >= '0' && *c <= '9') m = m * 10u + (unsigned)(*c++ - '0');
+            if (ok && *c == ':') c++; else ok = false;
+            if (ok) { while (*c >= '0' && *c <= '9') sec = sec * 10u + (unsigned)(*c++ - '0'); }
+            if (ok && (*c == '.' || *c == ':')) { c++; while (*c >= '0' && *c <= '9') { if (fd < 3) { fr = fr * 10u + (unsigned)(*c - '0'); fd++; } c++; } }
+            while (fd && fd < 3) { fr *= 10u; fd++; }
+            const char *e = strchr(t, ']');
+            if (!e) break;
+            if (ok && *c == ']' && !any) { ms = (int32_t)((m * 60u + sec) * 1000u + fr); any = true; }
+            t = (char *)e + 1;
+        }
+        if (!any) return;
+    }
+    while (*t == ' ') t++;
+    size_t len = strlen(t);
+    while (len && t[len - 1] == ' ') len--;
+    size_t off = 0;
+    do
+    {
+        size_t take = len - off;
+        if (take > 40)
+        {
+            take = 40;
+            size_t sp = take;
+            while (sp > 0 && t[off + sp] != ' ') sp--;
+            if (sp > 0) take = sp;
+        }
+        ly_row(ms, t + off, (uint8_t)take);
+        off += take;
+        while (off < len && t[off] == ' ') off++;
+    } while (off < len);
+}
+
+static void ly_cp(uint32_t cp)
+{
+    if (!lyo->cur) return;
+    if (cp == '\n') { ly_line_done(); return; }
+    if (cp == '\r') return;
+    char a = cp == '\t' ? ' ' : pva_fold_ascii(cp);
+    if (a && lyo->llen < LY_LINE - 1) lyo->line[lyo->llen++] = a;
+}
+
+static bool ly_dur_ok(void)
+{
+    if (!lyo->want_s || lyo->obj_dur < 0) return true;
+    int32_t d = lyo->obj_dur - (int32_t)lyo->want_s;
+    return d >= -10 && d <= 10;
+}
+
+static void ly_value_end(void)
+{
+    if (!lyo->nlen) return;
+    lyo->num[lyo->nlen] = 0;
+    if (!strcmp(lyo->key, "duration")) lyo->obj_dur = (int32_t)strtol(lyo->num, NULL, 10);
+    else if (!strcmp(lyo->key, "instrumental")) lyo->obj_instr = !strcmp(lyo->num, "true");
+    lyo->nlen = 0;
+}
+
+// the answer as it comes
+static void ly_byte(char ch)
+{
+    uint8_t c = (uint8_t)ch;
+    lyo_t *L = lyo;
+    if (L->in_str)
+    {
+        uint32_t cp;
+        if (L->uhex)
+        {
+            int v = c >= '0' && c <= '9' ? c - '0' : (c | 32) >= 'a' && (c | 32) <= 'f' ? (c | 32) - 'a' + 10 : 0;
+            L->ucp = (L->ucp << 4) | (uint32_t)v;
+            if (--L->uhex) return;
+            cp = L->ucp >= 0xD800 && L->ucp < 0xE000 ? '?' : L->ucp;
+        }
+        else if (L->esc)
+        {
+            L->esc = false;
+            if (c == 'u') { L->uhex = 4; L->ucp = 0; return; }
+            cp = c == 'n' ? '\n' : c == 't' ? '\t' : c == 'r' ? '\r' : c == 'b' || c == 'f' ? ' ' : c;
+        }
+        else if (c == '\\') { L->esc = true; return; }
+        else if (c == '"')
+        {
+            L->in_str = false;
+            if (L->is_key) { L->key[L->klen] = 0; return; }
+            if (L->cur)
+            {
+                if (L->llen) ly_line_done();
+                L->best = L->cur;
+                if (L->cur == 2) L->done = true;
+                L->cur = 0;
+            }
+            return;
+        }
+        else if (c >= 0x80)
+        {
+            // UTF-8
+            if (c >= 0xC0) { L->u8need = c >= 0xF0 ? 3 : c >= 0xE0 ? 2 : 1; L->u8cp = c & (c >= 0xF0 ? 7u : c >= 0xE0 ? 15u : 31u); return; }
+            if (!L->u8need) return;
+            L->u8cp = (L->u8cp << 6) | (c & 63u);
+            if (--L->u8need) return;
+            cp = L->u8cp;
+        }
+        else cp = c;
+        if (L->is_key) { if (L->klen < sizeof L->key - 1 && cp < 0x80) L->key[L->klen++] = (char)cp; }
+        else ly_cp(cp);
+        return;
+    }
+    bool in_obj = L->depth && !((L->arr >> (L->depth - 1)) & 1u);
+    switch (c)
+    {
+        case '"':
+            L->in_str = true;
+            L->is_key = in_obj && L->expect_key;
+            if (L->is_key) { L->klen = 0; break; }
+            // a string value: the lyrics? (the rows start again for them)
+            L->cur = 0;
+            if (!strcmp(L->key, "syncedLyrics") && L->best < 2 && ly_dur_ok()) L->cur = 2;
+            else if (!strcmp(L->key, "plainLyrics") && (L->best == 0 || L->best == 3)) L->cur = 1;
+            if (L->cur) { lyr->n = lyr->used = 0; L->llen = 0; }
+            break;
+        case ':': L->expect_key = false; L->nlen = 0; break;
+        case ',': ly_value_end(); L->expect_key = in_obj; break;
+        case '{':
+        case '[':
+            if (L->depth < 31) { if (c == '[') L->arr |= 1u << L->depth; else L->arr &= ~(1u << L->depth); }
+            L->depth++;
+            L->expect_key = c == '{';
+            if (c == '{') { L->obj_dur = -1; L->obj_instr = false; L->key[0] = 0; }
+            break;
+        case '}':
+        case ']':
+            ly_value_end();
+            if (c == '}' && L->obj_instr && L->best == 0) L->best = 3;
+            if (L->depth) L->depth--;
+            L->expect_key = false;
+            break;
+        default:
+            if (c > ' ' && L->nlen < sizeof L->num - 1) L->num[L->nlen++] = (char)c;
+            else if (c <= ' ') ly_value_end();
+            break;
+    }
+}
+
+static bool ly_body(const uint8_t *p, size_t n)
+{
+    if (!lyo) return true;
+    for (size_t i = 0; i < n && !lyo->done; i++) ly_byte((char)p[i]);
+    return lyo->done;
+}
+
+static void ly_done(bool ok)
+{
+    ly_fetching = false;
+    if (!lyo || lyo->step != 3) return;
+    if (ok && lyo->best == 0 && pva_web_http() >= 500) ok = false;
+    if (lyo->best == 0 && lyo->want_s && lyo->q[0][0] && !lyo->arr_tried_search)
+    {
+        lyo->arr_tried_search = true;
+        lyo->step = 2;          // (the one song was not there: the search)
+        return;
+    }
+    lyo->step = 0;
+    lyo->retry_at = !ok && lyo->best == 0 ? (pva_hal_millis() + 20000u) | 1u : 0;
+    lyr->state = lyo->best == 2 ? PVA_LY_SYNCED : lyo->best == 1 ? PVA_LY_PLAIN : lyo->best == 3 ? PVA_LY_INSTRUMENTAL : PVA_LY_NOT_FOUND;
+    if (lyo->best == 3 || lyo->best == 0) lyr->n = lyr->used = 0;
+    lyr->gen++;
+    pva_log("lyrics: %s, %u rows", lyo->best == 2 ? "synced" : lyo->best == 1 ? "plain" : lyo->best == 3 ? "instrumental" : ok ? "none" : "no answer",
+            (unsigned)lyr->n);
+}
+
+// the song now (a file's, a station's): looked for when it changes and the lyrics page asks
+// a Sonos room plays: the words are looked for here (as a file's: by its length), timed by the room
+static bool ly_sonos(void) { return pva_sonos_on() && scr && scr->on; }
+
+static void ly_want(void)
+{
+    // (a station: a song's title, not only its name; "Artist - Title", or a title alone: then searched by it)
+    if (state == PVA_STATE_STOPPED || !info.title[0] || (pva_dec_is_stream() && !info.artist[0] && (!shown_title_gen || !strcmp(info.title, info.album)))) { if (lyo->hash) { lyo->hash = 0; lyo->step = 0; lyr->state = PVA_LY_NONE; lyr->n = lyr->used = 0; lyr->gen++; } return; }
+    uint32_t h = 2166136261u;
+    for (const char *c = info.artist; *c; c++) h = (h ^ (uint8_t)*c) * 16777619u;
+    h = (h ^ 1u) * 16777619u;
+    for (const char *c = info.title; *c; c++) h = (h ^ (uint8_t)*c) * 16777619u;
+    if (!h) h = 1;
+    if (h == lyo->hash) return;
+    if (ly_fetching) { pva_web_abort(); ly_fetching = false; }
+    lyo->hash = h;
+    ly_off_ms = ly_nudge_ms = 0;
+    bool so = ly_sonos();
+    lyo->untimed = !so && pva_dec_is_stream() && song_untimed;
+    lyo->retry_at = 0;
+    lyo->want_s = so ? scr->total : pva_dec_is_stream() ? 0 : (uint16_t)info.total_seconds;
+    snprintf(lyo->q[0], sizeof lyo->q[0], "%s", info.artist);
+    snprintf(lyo->q[1], sizeof lyo->q[1], "%s", info.title);
+    snprintf(lyo->q[2], sizeof lyo->q[2], "%s", so ? (scr->total ? info.album : "") : pva_dec_is_stream() ? "" : info.album);
+    lyo->arr_tried_search = false;
+    lyo->step = lyo->want_s && info.artist[0] ? 1 : 2;
+    lyo->best = 0;
+    lyr->state = PVA_LY_LOOKING;
+    lyr->n = lyr->used = 0;
+    lyr->gen++;
+}
+
+// (in the loop) ask LRCLIB when there is something to ask and the web is free
+static void ly_poll(void)
+{
+    if (!lyo || (lyo->step != 1 && lyo->step != 2) || ly_fetching || pva_web_busy()) return;
+    if (!pva_hal_net_present()) { lyo->step = 0; lyr->state = PVA_LY_NOT_FOUND; lyr->gen++; return; }
+    char a[300], t[300], al[300], u[1000];
+    pva_dir_urlenc(a, sizeof a, lyo->q[0]);
+    pva_dir_urlenc(t, sizeof t, lyo->q[1]);
+    pva_dir_urlenc(al, sizeof al, lyo->q[2]);
+    if (lyo->step == 1)
+        snprintf(u, sizeof u, "https://lrclib.net/api/get?artist_name=%s&track_name=%s&album_name=%s&duration=%u", a, t, al, (unsigned)lyo->want_s);
+    else if (lyo->q[0][0]) snprintf(u, sizeof u, "https://lrclib.net/api/search?track_name=%s&artist_name=%s", t, a);
+    else snprintf(u, sizeof u, "https://lrclib.net/api/search?q=%s", t);
+    // the reader from the start
+    lyo->done = lyo->in_str = lyo->is_key = lyo->esc = lyo->expect_key = false;
+    lyo->depth = lyo->uhex = lyo->u8need = lyo->klen = lyo->nlen = lyo->llen = lyo->cur = 0;
+    lyo->arr = 0;
+    lyo->key[0] = 0;
+    lyo->obj_dur = -1;
+    lyo->obj_instr = false;
+    lyo->step = 3;
+    if (pva_web_get(u, ly_body, ly_done) == PVA_OK) ly_fetching = true;
+    else { lyo->step = 0; lyr->state = PVA_LY_NOT_FOUND; lyr->gen++; }
+}
+
+// the song's time now, in ms (a station: since its title came)
+static int32_t ly_song_ms(void)
+{
+    if (ly_sonos()) return scr->el_ms + (scr->plays ? (int32_t)(pva_hal_millis() - scr->at) : 0);
+    if (pva_dec_is_stream()) return (int32_t)(pva_hal_millis() - song_at_ms);
+    return (int32_t)pva_dec_elapsed_ms();
+}
+
+static int cmd_lyrics(void)
+{
+    bool scr_on = lyr && scr && scr->on && pva_net_picoamp() == 2 && state != PVA_STATE_STOPPED && !pva_sonos_on();
+    bool own = false;
+    ly_used = true;                         // (from now on a stream keeps the words' memory from its start)
+    if (!scr_on && state != PVA_STATE_STOPPED && (pva_net_picoamp() != 2 || ly_sonos()) && link_mem_room(true))
+    {
+        ly_want();
+        own = true;
+    }
+    bool on = scr_on || own;
+    if (own)
+    {
+        ly_used = true;
+        // no answer: asked again after a while
+        if (lyo->retry_at && (int32_t)(pva_hal_millis() - lyo->retry_at) >= 0 && lyr->state == PVA_LY_NOT_FOUND) { lyo->hash = 0; ly_want(); }
+    }
+    int32_t raw = !on ? 0 : own ? ly_song_ms() : scr->el_ms + (scr->plays ? (int32_t)(pva_hal_millis() - scr->at) : 0);
+    // the page's actions (args[2] >= 0x80): 0x81 look again, 0x82 the row args[0..1] is sung now, 0x83 the time by args[0] x 100 ms
+    if (on && args[2] >= 0x80)
+    {
+        uint8_t act = args[2];
+        args[2] = 0;
+        if (act == 0x81 && own) { lyo->hash = 0; ly_want(); }
+        else if (act == 0x82)
+        {
+            uint16_t r = (uint16_t)(args[0] | (args[1] << 8));
+            if (r < lyr->n && lyr->row[r].ms >= 0) { ly_off_ms = lyr->row[r].ms - raw; ly_nudge_ms = 0; if (own) lyo->untimed = false; }
+        }
+        else if (act == 0x83)
+        {
+            ly_off_ms += (int32_t)(int8_t)args[0] * 100;
+            ly_nudge_ms += (int32_t)(int8_t)args[0] * 100;
+            if (own) lyo->untimed = false;
+        }
+        args[0] = args[1] = 0;
+    }
+    bool untimed = own && lyo->untimed;
+    uint16_t first;
+    uint8_t want;
+    first = (uint16_t)(args[0] | (args[1] << 8));
+    want = args[2] > 20 ? 20 : args[2];
+    uint8_t st_ = on ? lyr->state : PVA_LY_NONE;
+    uint16_t n = on && (st_ == PVA_LY_SYNCED || st_ == PVA_LY_PLAIN) ? lyr->n : 0;
+    uint16_t now = 0xFFFF;
+    uint8_t lit = 0;
+    if (n && st_ == PVA_LY_SYNCED && !untimed)
+    {
+        // the last row begun (its time passed), back to the first of its line (the rows of one time)
+        int32_t e = raw + ly_off_ms;
+        for (uint16_t i = 0; i < n && lyr->row[i].ms <= e; i++) if (lyr->row[i].ms >= 0) now = i;
+        if (now != 0xFFFF)
+        {
+            int32_t ms = lyr->row[now].ms;
+            while (now && lyr->row[now - 1].ms == ms) now--;
+            for (uint16_t i = now; i < n && lyr->row[i].ms == ms; i++) lit++;
+        }
+    }
+    else if (n && (own && !ly_sonos() ? info.total_seconds && !pva_dec_is_stream() : scr->total))
+    {
+        // not synced: where the song is, in rows
+        bool fl = own && !ly_sonos();
+        uint32_t e = fl ? pva_dec_elapsed() : scr_elapsed(), tot = fl ? info.total_seconds : scr->total;
+        now = (uint16_t)((uint32_t)n * e / tot);
+        if (now >= n) now = (uint16_t)(n - 1);
+    }
+    uint8_t *o = reply;
+    o[0] = st_;
+    o[1] = on ? lyr->gen : 0;
+    o[2] = (uint8_t)n; o[3] = (uint8_t)(n >> 8);
+    o[4] = (uint8_t)now; o[5] = (uint8_t)(now >> 8);
+    o[6] = lit;
+    {
+        // bit 0: synced, but when the song began is not known (sync it by hand); bits 1-7: [ ]'s moves, 0.5 s each (signed)
+        int32_t h = ly_nudge_ms >= 0 ? (ly_nudge_ms + 250) / 500 : -((-ly_nudge_ms + 250) / 500);
+        if (h > 63) h = 63;
+        if (h < -64) h = -64;
+        o[7] = (uint8_t)((untimed && st_ == PVA_LY_SYNCED ? 1 : 0) | (uint8_t)((uint8_t)h << 1));
+    }
+    uint32_t k = 8;
+    for (uint16_t i = 0; i < want; i++)
+    {
+        uint16_t r = (uint16_t)(first + i);
+        if (r >= n) { o[k++] = 0; continue; }
+        uint8_t l = lyr->row[r].len > 42 ? 42 : lyr->row[r].len;
+        // (the MSX's letters, or plain ones: the PC's rows come in the MSX's codes already)
+        char t[44];
+        memcpy(t, lyr->pool + lyr->row[r].off, l);
+        t[l] = 0;
+        l = (uint8_t)pva_to_msx(t, sizeof t, t, l);
+        o[k++] = l;
+        memcpy(o + k, t, l);
+        k += l;
+    }
+    reply_len = k;
+    return PVA_OK;
+}
+
+// the screen's lines as they come (the decoder does not run: there is no sound)
+static void scr_poll(void)
+{
+    if (!link_mem()) return;
+    if (!scr->on)
+    {
+        lyr->state = PVA_LY_NONE;
+        lyr->n = lyr->used = 0;
+        lyr->gen++;
+        lyo->hash = 0;
+        scr->on = true;
+        scr->kind = 0;
+        buffering = false;
+        pva_hal_audio_mute(true);
+        status_dirty = true;
+        pva_log("msx link: the PC's screen");
+    }
+    uint8_t b[64];
+    size_t n;
+    for (int k = 0; k < 8 && (n = pva_net_read(b, sizeof b)) > 0; k++)
+        for (size_t i = 0; i < n; i++) scr_byte(b[i]);
+    if (pva_net_ended()) { scr->on = false; track_ended(); }
+}
+
+// "http://192.168.1.20:8765/stream.mp3" -> "http://192.168.1.20:8765"
+static void link_base(char *o, size_t n)
+{
+    snprintf(o, n, "%s", pva_net_url());
+    char *p = strstr(o, "://");
+    p = p ? strchr(p + 3, '/') : NULL;
+    if (p) *p = 0;
+}
+
+static void link_key(const char *k)
+{
+    if (pva_sonos_on()) { pva_sonos_key(k); return; }       // (a Sonos room: its keys, pva_sonos.c)
+    // (a volume after a volume not sent yet: only the newest goes, the keys repeat fast)
+    if (rk_n && !strncmp(k, "vol&", 4) && !strncmp(rk_q[rk_n - 1], "vol&", 4)) rk_n--;
+    if (rk_n < RK_MAX) snprintf(rk_q[rk_n++], sizeof rk_q[0], "%s", k);
+    pva_log("msx link: %s", k);
+}
+
+static bool rk_body(const uint8_t *p, size_t n) { (void)p; (void)n; return true; }
+static void rk_done(bool ok) { if (!ok) pva_log("msx link: the key did not arrive (%u)", (unsigned)pva_web_error()); }
+
+static void link_poll(void)
+{
+    if (!rk_n) return;
+    if (!pva_net_picoamp()) { rk_n = 0; return; }
+    if (pva_web_busy()) return;
+    char u[URL_MAX_LEN + 24];
+    link_base(u, URL_MAX_LEN);
+    size_t l = strlen(u);
+    snprintf(u + l, sizeof u - l, "/cmd?k=%s", rk_q[0]);
+    pva_web_no_lend();
+    if (pva_web_get(u, rk_body, rk_done) == PVA_OK || !pva_web_busy())
+    {
+        // (sent, or no WiFi: gone either way)
+        memmove(rk_q, rk_q + 1, sizeof rk_q[0] * (size_t)(rk_n - 1));
+        rk_n--;
+    }
+}
+
 static int execute(uint8_t code)
 {
     // the music is the listener's again: the alarm stops ringing (and fading in)
@@ -1663,6 +2674,7 @@ static int execute(uint8_t code)
     switch (code)
     {
         case PVA_C_PING:
+            pva_msx_chars = false;          // (a program starts: plain letters until it asks, PVA_C_CHARSET)
         {
             char t[40];
             int n = snprintf(t, sizeof t, "PVAUDIO %d.%d", PVA_FW_MAJOR, PVA_FW_MINOR);
@@ -1717,6 +2729,7 @@ static int execute(uint8_t code)
         case PVA_C_PLAY_PATH: return cmd_play_path();
         case PVA_C_PLAY_URL:  return cmd_play_url();
         case PVA_C_PAUSE:
+            if (link_plays()) { link_key("toggle"); return PVA_OK; }    // (the PC pauses: silence comes, the station stays)
             if (state == PVA_STATE_PLAYING) { state = PVA_STATE_PAUSED; pva_hal_audio_mute(true); }
             else if (state == PVA_STATE_PAUSED) { state = PVA_STATE_PLAYING; pva_hal_audio_mute(buffering); }
             else if (state == PVA_STATE_STOPPED && pl_count) return play_pos(pl_pos);
@@ -1727,25 +2740,60 @@ static int execute(uint8_t code)
             play_error = 0;
             return PVA_OK;
         case PVA_C_NEXT:
+            if (link_plays()) { link_key("next"); return PVA_OK; }
             if (!pl_count) return PVA_E_STATE;
             if (pl_pos + 1u < pl_count) return play_pos((uint16_t)(pl_pos + 1u));
             return play_pos(0);
         case PVA_C_PREV:
+            if (link_plays()) { link_key("prev"); return PVA_OK; }
             if (!pl_count) return PVA_E_STATE;
             if (pva_dec_active() && pva_dec_elapsed() >= 3u) return play_pos(pl_pos);
             return play_pos(pl_pos ? (uint16_t)(pl_pos - 1u) : (uint16_t)(pl_count - 1u));
         case PVA_C_SEEK:
         {
+            if (link_plays())
+            {
+                // the screen: the PC's time, so where to; the sound: the station's time is not the song's,
+                // so the difference to the player's (it asks for its time +-10 s)
+                char k[16];
+                int to = (int)(args[0] | (args[1] << 8));
+                if (pva_net_picoamp() == 2) snprintf(k, sizeof k, "seek&to=%d", to);
+                else
+                {
+                    int d = to - (int)pva_dec_elapsed();
+                    snprintf(k, sizeof k, "seek&s=%d", d < -999 ? -999 : d > 999 ? 999 : d);
+                }
+                link_key(k);
+                return PVA_OK;
+            }
             if (!pva_dec_active()) return PVA_E_STATE;
             if (!info.seekable) return PVA_E_STATE;
             return pva_dec_seek((uint32_t)(args[0] | (args[1] << 8)));
         }
         case PVA_C_VOLUME:
+            if (link_plays())
+            {
+                // the PC's volume (Spotify's when it follows it): the sound is the PC's, at its volume
+                char k[16];
+                volume = args[0] > 100 ? 100 : args[0];
+                snprintf(k, sizeof k, "vol&v=%u", (unsigned)volume);
+                link_key(k);
+                status_dirty = true;
+                return PVA_OK;
+            }
             volume = args[0] > 100 ? 100 : args[0];
             pva_dec_set_volume(muted ? 0 : volume);
             if (fade_vol != 0xFF) fade_vol = 0xFE;     // (the fade sets it again)
             return PVA_OK;
         case PVA_C_MUTE:
+            if (link_plays())
+            {
+                muted = args[0] == 2 ? !muted : args[0] != 0;
+                link_key(muted ? "mute&on=1" : "mute&on=0");
+                status_dirty = true;
+                set_reply_byte(muted);
+                return PVA_OK;
+            }
             muted = args[0] == 2 ? !muted : args[0] != 0;
             pva_dec_set_volume(muted ? 0 : (fade_vol < 0xFE ? fade_vol : volume));
             status_dirty = true;
@@ -1753,12 +2801,20 @@ static int execute(uint8_t code)
             return PVA_OK;
         case PVA_C_MODE:
             return cmd_mode();
+        case PVA_C_LYRICS:
+            return cmd_lyrics();
+        case PVA_C_CHARSET:
+            pva_msx_chars = args[0] == 1;
+            status_dirty = true;
+            return PVA_OK;
         case PVA_C_BALANCE:
+            if (link_remote) { user_balance = args[0] > 100 ? 100 : args[0]; return PVA_OK; }
             balance = args[0] > 100 ? 100 : args[0];
             pva_dec_set_balance(balance);
             status_dirty = true;
             return PVA_OK;
         case PVA_C_EQ:
+            if (link_remote) { memcpy(user_eq, args, sizeof user_eq); return PVA_OK; }
             pva_eq_set((const int8_t *)args);
             status_dirty = true;
             return PVA_OK;
@@ -1804,6 +2860,9 @@ static void st8(uint32_t o, uint8_t v) { st_new[o] = v; }
 static void st16(uint32_t o, uint16_t v) { st8(o, (uint8_t)v); st8(o + 1, (uint8_t)(v >> 8)); }
 static void ststr(uint32_t o, const char *s, uint32_t size)
 {
+    // (the MSX's letters, or plain ones: the MSX link's PC sends the MSX's codes)
+    char t[160];
+    if (size <= sizeof t) { pva_to_msx(t, size, s, strlen(s)); s = t; }
     uint32_t i = 0;
     for (; i + 1 < size && s[i]; i++) st8(o + i, (uint8_t)s[i]);
     for (; i < size; i++) st8(o + i, 0);
@@ -1819,14 +2878,15 @@ static void publish_status(void)
     bool active = pva_dec_active();
     bool strm = active && pva_dec_is_stream();
     if (strm) pva_dec_frame_info(&info);
+    bool screen = scr && scr->on && pva_net_picoamp() == 2 && state != PVA_STATE_STOPPED;
     st8(PVA_ST_STATE, state);
     st8(PVA_ST_FLAGS, (uint8_t)((mounted ? PVA_F_MOUNTED : 0) | (info.tagged && active ? PVA_F_TAGS : 0) |
-                                (info.seekable && active ? PVA_F_SEEKABLE : 0) | (dir_open ? PVA_F_DIR_OPEN : 0) |
-                                (strm ? PVA_F_STREAM : 0) | (strm && buffering ? PVA_F_BUFFERING : 0) |
+                                ((info.seekable || link_plays()) && active ? PVA_F_SEEKABLE : 0) | (dir_open ? PVA_F_DIR_OPEN : 0) |
+                                (strm ? PVA_F_STREAM : 0) | (strm && buffering && !screen ? PVA_F_BUFFERING : 0) |
                                 (strm && pva_net_is_tls() ? PVA_F_TLS : 0) | (muted ? PVA_F_MUTED : 0)));
     st8(PVA_ST_VOLUME, volume);
-    st16(PVA_ST_ELAPSED, active ? (uint16_t)pva_dec_elapsed() : 0);
-    st16(PVA_ST_TOTAL, active ? (uint16_t)info.total_seconds : 0);
+    st16(PVA_ST_ELAPSED, screen ? (uint16_t)scr_elapsed() : active ? (uint16_t)pva_dec_elapsed() : 0);
+    st16(PVA_ST_TOTAL, screen ? scr->total : active ? (uint16_t)info.total_seconds : 0);
     st16(PVA_ST_BITRATE, active ? (uint16_t)info.bitrate_kbps : 0);
     st16(PVA_ST_RATE, active ? (uint16_t)(info.sample_rate / 10u) : 0);
     st8(PVA_ST_CHANNELS, active ? info.channels : 0);
@@ -1861,13 +2921,15 @@ static void publish_status(void)
     }
     {
         int8_t g[PVA_EQ_BANDS];
-        pva_eq_get(g);
+        if (link_remote) memcpy(g, user_eq, sizeof g); else pva_eq_get(g);
         for (int i = 0; i < PVA_EQ_BANDS; i++) st8(PVA_ST_EQ + (uint32_t)i, (uint8_t)g[i]);
     }
-    st8(PVA_ST_BALANCE, balance);
+    st8(PVA_ST_BALANCE, link_remote ? user_balance : balance);
+    st8(PVA_ST_LINK, link_now());
     st8(PVA_ST_COVER_GEN, pva_art_gen());
     st8(PVA_ST_COVER_STATE, pva_art_state());
     st8(PVA_ST_PIC_SAVER, pva_pics_saver());
+    ststr(PVA_ST_FMT_TEXT, screen ? scr->fmt : "", PVA_ST_FMT_TEXT_LEN);
     st8(PVA_ST_DIR_STATE, dstate);
     st8(PVA_ST_DIR_ERR, derr);
     // display fields: coarse buffer level and rate, then the generation
@@ -1941,6 +3003,7 @@ void pva_core1_init(void)
     if (net_ok && news_keep) pva_news_init(news_keep);
     if (net_ok && !pva_web_init()) pva_log("web: no memory");
     if (net_ok) pva_markets_init();
+    if (net_ok) pva_sonos_init();
     if (net_ok && !pva_dir_init()) pva_log("radio directory: no memory");
     bool hal_ok = pva_hal_audio_init();
     // covers: their memory is the stream ring while a file plays (or the arena's)
@@ -1984,10 +3047,12 @@ bool pva_core1_poll(void)
     pva_win[PVA_R_WHERE] = PVA_W_RADIO;
     radio_poll();
     pva_web_poll();
+    ly_poll();
     pva_clock_poll();
     pva_news_poll();
     pva_markets_poll();
     sleep_alarm_poll();
+    link_poll();
     pva_win[PVA_R_WHERE] = PVA_W_STREAM;
     if (pva_net_active())
     {
@@ -1995,9 +3060,20 @@ bool pva_core1_poll(void)
         const pva_net_stats_t *ns = pva_net_stats();
         if (ns->title_gen != shown_title_gen && pva_dec_is_stream())
         {
+            song_untimed = shown_title_gen == 0;
             shown_title_gen = ns->title_gen;
             split_stream_title(pva_net_stream_title());
-            pva_art_song(info.artist, info.title);      // its cover (online)
+            song_at_ms = pva_hal_millis();
+            if (pva_net_picoamp())
+            {
+                // the MSX link: the cover of what the PC plays, from the PC
+                char u[URL_MAX_LEN + 32];
+                link_base(u, URL_MAX_LEN);
+                size_t l = strlen(u);
+                snprintf(u + l, sizeof u - l, "/cover.jpg?n=%u", (unsigned)++rk_title_gen);
+                pva_art_song_direct(u);
+            }
+            else pva_art_song(info.artist, info.title);      // its cover (online)
             status_dirty = true;
         }
         if (pva_dec_is_stream() && !given_station[0] && pva_net_station()[0] && strcmp(info.album, pva_net_station()))
@@ -2008,12 +3084,40 @@ bool pva_core1_poll(void)
         }
     }
 
-    pva_win[PVA_R_WHERE] = PVA_W_DECODE;
-    if (ready && state == PVA_STATE_PLAYING && pva_dec_is_stream() && buffering)
+    if (state != PVA_STATE_STOPPED && pva_dec_is_remote())
     {
-        // wait until the buffer has 'prefill' bytes (or the stream gave up)
+        // a song of Network: fetched again from another byte (past a big tag, a seek)
+        uint32_t at;
+        if (pva_dec_remote_want(&at))
+        {
+            char u[URL_MAX_LEN + 1];
+            snprintf(u, sizeof u, "%s", pva_net_url());
+            if (pva_net_start_file(u, at) == PVA_OK)
+            {
+                buffering = true;
+                pva_hal_audio_mute(true);
+                prefill = 16u * 1024u;
+            }
+            else { play_error = PVA_E_NET; stop_playback(); }
+            status_dirty = true;
+        }
+        // its tags, its length: the song's cover (online)
+        if (pva_dec_take_info())
+        {
+            pva_log("network: %.24s, %lu s, %lu kbit/s", info.title, (unsigned long)info.total_seconds, (unsigned long)info.bitrate_kbps);
+            pva_art_song(info.artist, info.title);
+            status_dirty = true;
+        }
+    }
+    pva_win[PVA_R_WHERE] = PVA_W_DECODE;
+    link_sound();
+    if (ready && state != PVA_STATE_STOPPED && pva_dec_is_stream() && pva_net_picoamp() == 2)
+        scr_poll();                     // the MSX link's screen
+    else if (ready && state == PVA_STATE_PLAYING && (pva_dec_is_stream() || pva_dec_is_remote()) && buffering)
+    {
+        // wait until the buffer has 'prefill' bytes (or the stream gave up, or a song is all in)
         size_t b = pva_net_buffered();
-        if (b >= prefill || (pva_net_stats()->state == PVA_NET_FAILED && b))
+        if (b >= prefill || ((pva_net_stats()->state == PVA_NET_FAILED || pva_net_file_done()) && b))
         {
             buffering = false;
             pva_hal_audio_mute(false);
@@ -2026,7 +3130,7 @@ bool pva_core1_poll(void)
     else if (ready && state == PVA_STATE_PLAYING)
     {
         int r = pva_dec_step();
-        if (r == 0 && pva_dec_is_stream() && pva_net_buffered() < 2048u && !pva_net_ended())
+        if (r == 0 && (pva_dec_is_stream() || pva_dec_is_remote()) && pva_net_buffered() < 2048u && !pva_net_ended() && !pva_net_file_done())
         {
             // the buffer ran dry: fill it again (more this time)
             buffering = true;

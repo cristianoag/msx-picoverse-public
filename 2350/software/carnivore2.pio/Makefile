@@ -10,7 +10,7 @@
 ######################################################################
 
 # Shared version (can be overridden on the command line)
-VERSION ?= v1.01
+VERSION ?= v1.02
 
 # Paths
 PICO_DIR := pico/carnivore2

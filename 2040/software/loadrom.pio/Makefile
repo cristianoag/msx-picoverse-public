@@ -9,7 +9,7 @@
 ######################################################################
 
 # Shared version (can be overridden on the command line)
-VERSION ?= v2.67
+VERSION ?= v2.68
 
 # Paths
 PICO_DIR := pico/loadrom
@@ -51,9 +51,21 @@ MAKE ?= make
 
 
 
-.PHONY: all firmware keyboard midi midipac joystick tool clean
+# ROM database generator (downloads the latest softwaredb from Vampier's ROM DB)
+PYTHON ?= python
+ROMDB_GEN := ../tools/gen_romdb.py
 
-all: firmware keyboard midi midipac joystick tool
+.PHONY: all firmware keyboard midi midipac joystick tool romupdate clean
+
+# The ROM database is refreshed first (a failed download only warns and the
+# committed romdb.h is used), then the stages are built in order.
+all:
+	-"$(MAKE)" romupdate
+	"$(MAKE)" firmware keyboard midi midipac joystick tool
+
+# Refresh the ROM mapper SHA1 database (tool/src/romdb.h)
+romupdate:
+	$(PYTHON) $(ROMDB_GEN)
 
 firmware:
 	@$(CMAKE) $(CMAKE_GENERATOR_FLAG) $(CMAKE_MAKE_PROGRAM_FLAG) $(PYTHON3_EXECUTABLE_FLAG) -S "$(PICO_DIR)" -B "$(PICO_BUILD)" -DCMAKE_BUILD_TYPE=$(CMAKE_BUILD_TYPE)

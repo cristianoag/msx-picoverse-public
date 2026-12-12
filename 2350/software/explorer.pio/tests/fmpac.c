@@ -588,8 +588,8 @@ static const struct {
     {11, "Nextor Sunrise 2.1.4 + 1MB Mapper (USB)", 0},
     {18, "Nextor Sunrise 2.1.4 + 1MB Mapper + C2 RAM (USB)", 0},
     {20, "Nextor Sunrise 2.1.4 + 1MB Mapper + 1MB MegaRAM (USB)", 0},
-    {15, "Nextor Sunrise 3.0.0 (SD)", 1},
-    {16, "Nextor Sunrise 3.0.0 + 1MB Mapper (SD)", 1},
+    {15, "Nextor Sunrise 3.0.1 (SD)", 1},
+    {16, "Nextor Sunrise 3.0.1 + 1MB Mapper (SD)", 1},
 };
 
 #define NEXTOR_VARIANT_COUNT (sizeof(nextor_variants) / sizeof(nextor_variants[0]))

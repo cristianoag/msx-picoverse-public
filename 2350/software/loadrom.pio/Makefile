@@ -9,7 +9,7 @@
 ######################################################################
 
 # Shared version (can be overridden on the command line)
-VERSION ?= v2.81
+VERSION ?= v2.82
 
 # Paths
 PICO_DIR := pico/loadrom
@@ -46,9 +46,21 @@ CMAKE_MAKE_PROGRAM_FLAG := $(if $(CMAKE_MAKE_PROGRAM),-DCMAKE_MAKE_PROGRAM="$(CM
 # Make options
 MAKE ?= make
 
-.PHONY: all bios updater firmware opl4 opl4_22k msxaudio tool clean
+# ROM database generator (downloads the latest softwaredb from Vampier's ROM DB)
+PYTHON ?= python
+ROMDB_GEN := ../tools/gen_romdb.py
 
-all: bios updater firmware opl4 opl4_22k msxaudio tool
+.PHONY: all bios updater firmware opl4 opl4_22k msxaudio tool romupdate clean
+
+# The ROM database is refreshed first (a failed download only warns and the
+# committed romdb.h is used), then the stages are built in order.
+all:
+	-"$(MAKE)" romupdate
+	"$(MAKE)" bios updater firmware opl4 opl4_22k msxaudio tool
+
+# Refresh the ROM mapper SHA1 database (tool/src/romdb.h)
+romupdate:
+	$(PYTHON) $(ROMDB_GEN)
 
 bios:
 	@echo "Building WiFi BIOS ROM"
