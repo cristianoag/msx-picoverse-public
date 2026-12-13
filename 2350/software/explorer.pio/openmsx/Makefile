@@ -2,7 +2,7 @@
 # MSX PICOVERSE 2350 Explorer - openMSX add-on                       #
 #                                                                    #
 # Regenerates the ROM database of the "PicoVerse 2350 Explorer"      #
-# openMSX extension from the firmware's pico/explorer/romdb.h, so     #
+# openMSX extension from the firmware's pico/explorer/src/romdb/romdb.h, so     #
 # both detect the same mappers, and checks the script version. Also  #
 # run by the aggregate explorer.pio Makefile, which passes VERSION.  #
 ######################################################################
@@ -11,9 +11,9 @@ PYTHON ?= python
 
 EXTDIR = share/extensions/PicoVerse_2350
 ROMDB  = $(EXTDIR)/romdb.txt
-ROMDB_SRC = ../pico/explorer/romdb.h
+ROMDB_SRC = ../pico/explorer/src/romdb/romdb.h
 HELP   = $(EXTDIR)/help.txt
-HELP_SRC = ../pico/explorer/help_text.h
+HELP_SRC = ../pico/explorer/src/menu/help_text.h
 SCRIPT = share/scripts/picoverse2350.tcl
 
 # Expected script version; empty skips the check (standalone builds)

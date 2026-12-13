@@ -2,7 +2,8 @@ param([string]$CC = "gcc")
 $ErrorActionPreference = "Stop"
 
 $root = Split-Path $PSScriptRoot
-$firmware = Get-Content (Join-Path $root "pico\explorer\explorer.c") -Raw
+. (Join-Path $PSScriptRoot "common.ps1")
+$firmware = Get-ExplorerSource $root
 
 function Get-CFunction([string]$source, [string]$name) {
     $match = [regex]::Match($source, "(?m)^(?:static[^\r\n]*|void[^\r\n]*)\b$name\b\)?\s*\([^;{]*\)\s*\{")

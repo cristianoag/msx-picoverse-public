@@ -7,7 +7,7 @@
 # Lets openMSX run an Explorer UF2 produced by 2350/software/explorer.pio/tool
 # as if the PicoVerse 2350 cartridge were plugged into a cartridge slot. The
 # Raspberry Pi Pico 2 itself is not emulated; this script plays the role of
-# the Explorer firmware (pico/explorer/explorer.c) at the level the MSX sees:
+# the Explorer firmware (pico/explorer/src, entry point explorer.c) at the level the MSX sees:
 #
 #  1. The UF2 is decoded back into the Pico flash image, from the menu ROM on:
 #       [firmware][menu 32KB][config 16KB][hidden payloads][ROM images...]
@@ -47,9 +47,9 @@
 
 namespace eval picoverse2350 {
 
-variable version "v2.65"
+variable version "v2.66"
 
-# Flash layout, must match pico/explorer/explorer.c and tool/src/explorer.c.
+# Flash layout, must match pico/explorer/src/core/explorer.h and tool/src/explorer.c.
 # Offsets are relative to the menu ROM (the firmware's flash_rom pointer).
 variable flash_base     0x10000000
 variable flash_size     0x1000000      ;# 16MB flash on the PicoVerse 2350
@@ -143,6 +143,8 @@ variable machine_id ""
 variable uf2_kinds  [dict create]   ;# .uf2 file -> 1 when it is an RP2350 image
 variable watch_interval 0.25
 variable romdb      ""
+variable detect_src 0       ;# MAPPER_SRC_* of the last detect_rom call (1 romdb, 2 heuristic)
+variable mapper_srcs [dict create]   ;# host path -> MAPPER_SRC_* of its last detection
 
 # Emulated Pico menu state (names follow the firmware)
 variable mirror     ""      ;# what the Pico serves at 0x4000-0xBFFF
@@ -589,6 +591,17 @@ proc rec_is_dsk {rec} {
 	expr {![rec_is_folder $rec] && ![rec_is_mp3 $rec] && [code_of [lindex $rec 1]] == $mapper_dsk}
 }
 
+# MAPPER_SRC_* of a microSD ROM: 3 when its name carries a mapper tag, else the
+# source of its last on-demand detection (0 when none ran).
+proc rec_mapper_src {rec} {
+	variable mapper_srcs
+	if {![rec_is_sd $rec] || [rec_is_folder $rec] || [rec_is_mp3 $rec] || [lindex $rec 3] eq ""} {return 0}
+	set host [sd_host [lindex $rec 3]]
+	if {[lindex [tag_info [file tail $host]] 1] != 0} {return 3}
+	if {[dict exists $mapper_srcs $host]} {return [dict get $mapper_srcs $host]}
+	return 0
+}
+
 proc refresh {} {
 	variable recs
 	variable browse
@@ -605,7 +618,9 @@ proc refresh {} {
 	variable query
 	variable current_page
 	variable fh_active
+	variable mapper_srcs
 
+	set mapper_srcs [dict create]
 	if {$fh_active} {
 		# Leaving File Hunter: its progress/result registers are not options.
 		foreach k {mapper ack audio} {ctrl_set $k 0}
@@ -807,7 +822,7 @@ proc ctrl_reset {} {
 	variable ctrl
 	set ctrl [dict create count 0 page 0 status 0xA5 cmd 0 mapper 0 \
 		ack 0 audio 0 wifi 0 psg 1 wavegame 0 sd_part 0 browse_part 1 volume 100 \
-		vdp 0 net 0 cpu 0 megaram 0]
+		vdp 0 net 0 cpu 0 megaram 0 mapper_src 0]
 }
 
 proc ctrl_set {key value} {
@@ -840,7 +855,7 @@ proc sync_ctrl {} {
 			[expr {$match & 0xFF}] [expr {($match >> 8) & 0xFF}] $mapper $ack $audio \
 			$wifi $psg $wavegame $sd_part $browse_part $volume]]
 		set misc [binary format c4 [list $vdp $net $cpu $disk_act]]
-		set megaram_byte [binary format c [list $megaram]]
+		set megaram_byte [binary format c2 [list $megaram $mapper_src]]
 	}
 	put $ctrl_base $block
 	put $vdp_addr $misc
@@ -947,7 +962,7 @@ proc serve_window {} {
 }
 
 # ---------------------------------------------------------------------------
-# Mapper detection (pico/explorer/mapper_detect.h: SHA1 database, then the
+# Mapper detection (pico/explorer/src/romdb/mapper_detect.h: SHA1 database, then the
 # openMSX-derived header and opcode heuristics)
 # ---------------------------------------------------------------------------
 
@@ -972,12 +987,22 @@ proc load_romdb {} {
 }
 
 proc detect_rom {host} {
+	variable detect_src
+	set detect_src 0
+	set m [detect_rom_run $host]
+	if {$m != 0 && $detect_src == 0} {set detect_src 2}
+	return $m
+}
+
+proc detect_rom_run {host} {
 	variable romdb
+	variable detect_src
 	variable flash_size
 	set size [file size $host]
 	if {$size < 8192 || $size > $flash_size} {return 0}
 	load_romdb
 	if {![catch {sha1sum $host} sha] && [dict exists $romdb [string tolower $sha]]} {
+		set detect_src 1
 		return [dict get $romdb [string tolower $sha]]
 	}
 
@@ -1003,22 +1028,21 @@ proc detect_rom {host} {
 
 	set ab0 [expr {[string range $data 0 1] eq "AB"}]
 	set ab4000 [expr {[string range $data 16384 16385] eq "AB"}]
-	if {$ab0 && $size == 16384} {return 1}
-	if {$ab0 && $size <= 32768} {return [expr {$ab4000 ? 4 : 2}]}
-	if {$ab0} {
-		switch -- [string range $data 16 23] {
-			ASCII16X {return 12}
-			ROM_NEO8 {return 8}
-			ROM_NE16 {return 9}
-		}
+	switch -- [string range $data 16 23] {
+		ASCII16X {return 12}
+		ROM_NEO8 {return 8}
+		ROM_NE16 {return 9}
 	}
+	if {$ab0 && $size == 16384} {return 1}
+	if {$ab0 && $size <= 32768} {return 2}
 	if {$size == 524288 && $ab0 && [string range $data 163840 163847] eq "Manbow 2"} {return 14}
 	if {$ab4000 && $size <= 49152} {return 4}
-	if {$size == 65536 && $ab4000} {return 13}
-	if {$size > 32768} {
+	if {$size == 65536 && !$ab0} {return 13}
+	if {$size >= 65536} {
+		# openMSX RomType order, so a tie goes to the later one
 		set best 0
 		set best_score 0
-		foreach {score type} [list $konami_scc 3 $konami 7 $ascii8 5 $ascii16 6] {
+		foreach {score type} [list $ascii8 5 $ascii16 6 $konami 7 $konami_scc 3] {
 			if {$score && $score >= $best_score} {
 				set best_score $score
 				set best $type
@@ -1026,8 +1050,8 @@ proc detect_rom {host} {
 		}
 		if {$best} {return $best}
 		if {$konami == 0 && $konami_scc == 0 && $ascii8 == 0 && $ascii16 == 0} {
-			if {$size == 65536 && ($ab0 || $ab4000)} {return 13}
-			if {$size > 65536 && $ab0 && $size % 16384 == 0} {
+			if {$size == 65536 && $ab4000} {return 13}
+			if {$ab0 && $size % 16384 == 0} {
 				return [expr {$raw_77ff > $raw_6800 + $raw_7800 ? 6 : 5}]
 			}
 		}
@@ -1060,7 +1084,7 @@ proc sunrise_partition_info {selected} {
 proc load_options {} {
 	variable recs
 	variable filtered
-	foreach {k v} {ack 0 mapper 0 wavegame 0 audio 0 psg 1 wifi 0 sd_part 0 volume 100 vdp 0 cpu 0 megaram 0} {
+	foreach {k v} {ack 0 mapper 0 wavegame 0 audio 0 psg 1 wifi 0 sd_part 0 volume 100 vdp 0 cpu 0 megaram 0 mapper_src 0} {
 		ctrl_set $k $v
 	}
 	set_part_info 0 0 ""
@@ -1069,6 +1093,7 @@ proc load_options {} {
 	if {$idx >= [llength $filtered]} return
 	set ri [lindex $filtered $idx]
 	set rec [lindex $recs $ri]
+	ctrl_set mapper_src [rec_mapper_src $rec]
 	set sunrise [expr {[code_of [lindex $rec 1]] in {15 16 17 19}}]
 	if {$sunrise} {sunrise_partition_info 0}
 	set p [pvc_path $rec]
@@ -1927,8 +1952,17 @@ proc detect_mapper_cmd {} {
 	set host [sd_host [lindex $rec 3]]
 	sd_note
 	set m [lindex [tag_info [file tail $host]] 1]
-	if {$m == 0} {set m [detect_rom $host]}
+	set src 3
+	if {$m == 0} {
+		set m [detect_rom $host]
+		variable detect_src
+		set src $detect_src
+	}
 	ctrl_set mapper $m
+	if {$m != 0} {
+		variable mapper_srcs
+		dict set mapper_srcs $host $src
+	}
 	lset recs $ri 1 [expr {$flags | $m}]
 }
 

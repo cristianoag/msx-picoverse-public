@@ -4,7 +4,7 @@ $ErrorActionPreference = "Stop"
 $root = Split-Path $PSScriptRoot
 $map = Get-Content (Join-Path $BuildDir "explorer.elf.map") -Raw
 $cache = Get-Content (Join-Path $BuildDir "CMakeCache.txt") -Raw
-$mp3 = Get-Content (Join-Path $root "pico\explorer\audio\mp3.c") -Raw
+$mp3 = Get-Content (Join-Path $root "pico\explorer\src\mp3\mp3.c") -Raw
 
 function Read-Number([string]$text, [string]$pattern, [int]$base = 10) {
     $match = [regex]::Match($text, $pattern)

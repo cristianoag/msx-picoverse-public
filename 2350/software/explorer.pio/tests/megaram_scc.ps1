@@ -2,7 +2,8 @@ param([string]$CC = "gcc")
 $ErrorActionPreference = "Stop"
 
 $root = Split-Path $PSScriptRoot
-$firmware = Get-Content (Join-Path $root "pico\explorer\explorer.c") -Raw
+. (Join-Path $PSScriptRoot "common.ps1")
+$firmware = Get-ExplorerSource $root
 
 function Get-CFunction([string]$source, [string]$name) {
     $match = [regex]::Match($source, "(?m)^(?:static[^\r\n]*|void[^\r\n]*)\b$name\b\)?\s*\([^;{]*\)\s*\{")
@@ -22,7 +23,7 @@ function Get-CFunction([string]$source, [string]$name) {
 # Compile the production MegaRAM/SCC decode against the real SCC emulator.
 $code = "#define __not_in_flash_func(name) name`n"
 $code += "#define __no_inline_not_in_flash_func(name) name`n"
-$header = Get-Content (Join-Path $root "pico\explorer\explorer.h") -Raw
+$header = Get-Content (Join-Path $root "pico\explorer\src\core\explorer.h") -Raw
 $code += [regex]::Match($header, '(?m)^#define MAPPER_PAGES\b[^\r\n]*').Value + "`n"
 $code += [regex]::Match($firmware, 'typedef struct \{[^}]*\}\s*sunrise_megaram_bus_t;').Value + "`n"
 foreach ($name in @("mapper_page_from_reg", "megaram_page_from_addr", "megaram_bank_switch_write",
@@ -56,7 +57,7 @@ $generated = Join-Path $temp "megaram-production.h"
 $exe = Join-Path $temp "megaram-test.exe"
 try {
     [IO.File]::WriteAllText($generated, $code)
-    $audio = Join-Path $root "pico\explorer\audio"
+    $audio = Join-Path $root "pico\explorer\src\audio\chips"
     & $CC -std=c11 -Wall -Wextra -Werror -Wno-unused-function -I $temp -I $audio `
         (Join-Path $PSScriptRoot "megaram_scc.c") (Join-Path $audio "emu2212.c") -o $exe
     if ($LASTEXITCODE -ne 0) { throw "MegaRAM SCC host test compilation failed" }

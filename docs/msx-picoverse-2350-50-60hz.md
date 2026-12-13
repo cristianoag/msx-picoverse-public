@@ -364,7 +364,7 @@ and memory variants share this cache path. CPU speed remains disabled for DSKs.
 |---|---|
 | `2350/software/explorer.pio/msx/src/menu.h` | `VDP_FREQ_*` constants, `CTRL_VDP_FREQ` (0xBFA0) |
 | `2350/software/explorer.pio/msx/src/screen_rom.c` | `Frequency` picker, load/save wiring, system-ROM hiding, footer simplification |
-| `2350/software/explorer.pio/pico/explorer/explorer.c` | `.PVC` byte 9 load/save, `ctrl_vdp_frequency` read-back at `0xBFA0`, `vdp_freq_launch` gating, INIT-stub patch in `prepare_rom_source()` |
+| `2350/software/explorer.pio/pico/explorer/src/` | `.PVC` byte 9 load/save and `ctrl_vdp_frequency` read-back at `0xBFA0` (`browser/rom_options.inc`), `vdp_freq_launch` gating, INIT-stub patch in `prepare_rom_source()` (`core/rom_source.inc`) |
 
 The initial iteration also added a menu-side R9 write in `menu_input.c`, but it was removed once
 confirmed that the launch reset clobbers it; the final implementation applies the frequency entirely

@@ -2,7 +2,8 @@ param([string]$CC = "gcc")
 $ErrorActionPreference = "Stop"
 
 $root = Split-Path $PSScriptRoot
-$firmware = Get-Content (Join-Path $root "pico\explorer\explorer.c") -Raw
+. (Join-Path $PSScriptRoot "common.ps1")
+$firmware = Get-ExplorerSource $root
 
 function Get-CFunction([string]$source, [string]$name) {
     $match = [regex]::Match($source, "(?m)^(?:static[^\r\n]*|void )\b$name\b\)?\s*\([^;{]*\)\s*\{")
@@ -47,7 +48,7 @@ foreach ($name in @("msx_music_filter_sample", "msx_music_calc_sample",
 # Exercise the actual steady-state loops; device initialization is not simulated.
 foreach ($backend in @("sd", "usb")) {
     $file = if ($backend -eq "sd") { "sunrise_sd.c" } else { "sunrise_ide.c" }
-    $source = Get-Content (Join-Path $root "pico\explorer\storage\$file") -Raw
+    $source = Get-Content (Join-Path $root "pico\explorer\src\storage\$file") -Raw
     $body = Get-CFunction $source "sunrise_${backend}_task"
     $loop = $body.IndexOf("while (true)")
     if ($loop -lt 0) { throw "Cannot find $backend service loop" }
@@ -62,11 +63,11 @@ try {
     $object = Join-Path $work "emu2413.o"
     $exe = Join-Path $work "fm-scheduler.exe"
     # The vendor emulator has intentionally unused compatibility parameters.
-    & $CC -std=c11 -O0 -c (Join-Path $root "pico\explorer\audio\emu2413.c") -o $object
+    & $CC -std=c11 -O0 -c (Join-Path $root "pico\explorer\src\audio\chips\emu2413.c") -o $object
     if ($LASTEXITCODE -ne 0) { throw "emu2413 host compilation failed" }
     & $CC -std=c11 -Wall -Wextra -Werror -I $work `
-        -I (Join-Path $root "pico\explorer\audio") `
-        -I (Join-Path $root "pico\explorer\storage") `
+        -I (Join-Path $root "pico\explorer\src\audio\chips") `
+        -I (Join-Path $root "pico\explorer\src\storage") `
         (Join-Path $PSScriptRoot "fm_scheduler.c") $object -lm -o $exe
     if ($LASTEXITCODE -ne 0) { throw "FM scheduler host compilation failed" }
     & $exe

@@ -7,7 +7,7 @@
 #include "picoamp/picoamp_bus.h"
 #include "picoamp/mp3_alloc_dispatch.h"
 #include "picoamp/pvaudio/pva_internal.h"
-#include "audio/emu2413.h"
+#include "audio/chips/emu2413.h"
 
 int host_disk_open(const char *path, uint32_t create_sectors);
 int host_esp_load_audio(const char *path);

@@ -1,7 +1,7 @@
 param([string]$CXX = "g++")
 $ErrorActionPreference = "Stop"
 $root = Split-Path $PSScriptRoot
-$audio = Join-Path $root "pico\explorer\audio"
+$audio = Join-Path $root "pico\explorer\src\audio\chips"
 $work = Join-Path $PSScriptRoot (".makoto-" + [guid]::NewGuid().ToString("N"))
 New-Item -ItemType Directory $work | Out-Null
 try {

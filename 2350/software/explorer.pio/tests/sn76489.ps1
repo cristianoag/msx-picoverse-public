@@ -1,7 +1,8 @@
 param([string]$CC = "gcc")
 $ErrorActionPreference = "Stop"
 $root = Split-Path $PSScriptRoot
-$firmware = Get-Content (Join-Path $root "pico\explorer\explorer.c") -Raw
+. (Join-Path $PSScriptRoot "common.ps1")
+$firmware = Get-ExplorerSource $root
 
 function Get-CFunction([string]$name) {
     $match = [regex]::Match($firmware, "(?m)^static[^\r\n]*\b$name\b\)?\s*\([^;{]*\)\s*\{")
@@ -29,7 +30,7 @@ foreach ($name in @("sn_audio_selected", "dual_psg_init",
     "sn_handle_io_read", "dual_psg_calc_sample", "sn_write_stereo_sample", "dual_psg_write_stereo_sample")) {
     $code += (Get-CFunction $name) + "`n"
 }
-$pio = Get-Content (Join-Path $root "pico\explorer\msx_bus.pio") -Raw
+$pio = Get-Content (Join-Path $root "pico\explorer\src\bus\msx_bus.pio") -Raw
 $counts = @{}
 foreach ($program in [regex]::Matches($pio, '(?ms)^\.program (\w+)\s*\r?\n(.*?)(?=^\.program |\z)')) {
     $counts[$program.Groups[1].Value] = @($program.Groups[2].Value -split "`n" |
@@ -49,7 +50,7 @@ try {
     [IO.File]::WriteAllText((Join-Path $work "sn-production.h"), $code)
     $exe = Join-Path $work "sn76489.exe"
     $ay = Join-Path $work "emu2149.o"
-    $audio = Join-Path $root "pico\explorer\audio"
+    $audio = Join-Path $root "pico\explorer\src\audio\chips"
     & $CC -std=c11 -O2 -c (Join-Path $audio "emu2149.c") -o $ay
     if ($LASTEXITCODE -ne 0) { throw "AY baseline compilation failed" }
     & $CC -std=c11 -O2 -Wall -Wextra -Werror -I $work -I $audio `

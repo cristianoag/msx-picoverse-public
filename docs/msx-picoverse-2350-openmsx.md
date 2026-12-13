@@ -41,9 +41,9 @@ Typical uses:
 | --- | --- |
 | [openmsx/share/scripts/picoverse2350.tcl](../2350/software/explorer.pio/openmsx/share/scripts/picoverse2350.tcl) | The openMSX script. It plays the Explorer firmware and adds the `picoverse2350` console command and four settings. |
 | [openmsx/share/extensions/PicoVerse_2350/hardwareconfig.xml](../2350/software/explorer.pio/openmsx/share/extensions/PicoVerse_2350/hardwareconfig.xml) | The **PicoVerse 2350 Explorer** extension shown in the openMSX extension lists: the 32KB cartridge window the script serves. |
-| [openmsx/share/extensions/PicoVerse_2350/romdb.txt](../2350/software/explorer.pio/openmsx/share/extensions/PicoVerse_2350/romdb.txt) | SHA1 → mapper table used to detect microSD ROMs, generated from the firmware's `pico/explorer/romdb.h`. |
+| [openmsx/share/extensions/PicoVerse_2350/romdb.txt](../2350/software/explorer.pio/openmsx/share/extensions/PicoVerse_2350/romdb.txt) | SHA1 → mapper table used to detect microSD ROMs, generated from the firmware's `pico/explorer/src/romdb/romdb.h`. |
 | [openmsx/gen_romdb.py](../2350/software/explorer.pio/openmsx/gen_romdb.py) | Generates `romdb.txt`. |
-| [openmsx/share/extensions/PicoVerse_2350/help.txt](../2350/software/explorer.pio/openmsx/share/extensions/PicoVerse_2350/help.txt) | The F5 help pages served to the menu, generated from the firmware's `pico/explorer/help_text.h`. |
+| [openmsx/share/extensions/PicoVerse_2350/help.txt](../2350/software/explorer.pio/openmsx/share/extensions/PicoVerse_2350/help.txt) | The F5 help pages served to the menu, generated from the firmware's `pico/explorer/src/menu/help_text.h`. |
 | [openmsx/gen_help.py](../2350/software/explorer.pio/openmsx/gen_help.py) | Generates `help.txt`. |
 | [openmsx/Makefile](../2350/software/explorer.pio/openmsx/Makefile) | Regenerates `romdb.txt` and `help.txt` and checks the script version. Called by the Explorer aggregate Makefile. |
 | [openmsx/install.ps1](../2350/software/explorer.pio/openmsx/install.ps1) / [openmsx/install.sh](../2350/software/explorer.pio/openmsx/install.sh) | Install the script and the extension for the current user. |
@@ -62,7 +62,7 @@ make            # msx -> pico -> tool, and openmsx
 make openmsx    # only the openMSX add-on
 ```
 
-The `openmsx` stage regenerates `share/extensions/PicoVerse_2350/romdb.txt` with `gen_romdb.py` when `pico/explorer/romdb.h` is newer (set `PYTHON` if `python` is not your Python 3). The aggregate Makefile passes `VERSION`, and the stage fails if the `variable version` line in `picoverse2350.tcl` doesn't match it. Bump both when the Explorer version changes. Running `make` inside `openmsx/` without `VERSION` skips the check.
+The `openmsx` stage regenerates `share/extensions/PicoVerse_2350/romdb.txt` with `gen_romdb.py` when `pico/explorer/src/romdb/romdb.h` is newer (set `PYTHON` if `python` is not your Python 3). The aggregate Makefile passes `VERSION`, and the stage fails if the `variable version` line in `picoverse2350.tcl` doesn't match it. Bump both when the Explorer version changes. Running `make` inside `openmsx/` without `VERSION` skips the check.
 
 `romdb.txt` and `help.txt` are committed, so you only need Python when the ROM database or the help text changes.
 

@@ -56,6 +56,10 @@
 #define MAPPER_DETECT_PLANAR64      13u
 #define MAPPER_DETECT_MANBOW2       14u
 
+// How a mapper_detect_stream_ex() result was obtained.
+#define MAPPER_DETECT_SRC_ROMDB      1u  // exact SHA1 match in the ROM database
+#define MAPPER_DETECT_SRC_HEURISTIC  2u  // header rules or opcode scoring
+
 // Streaming reader callback. Reads up to `len` bytes from absolute `offset`
 // into `buf`. Returns the number of bytes actually copied (`< len` only on
 // EOF or error). A return value of 0 before reaching `size` aborts detection.
@@ -108,10 +112,16 @@ static inline void mapper_detect_count_raw(uint16_t raw,
 // Run the full detector against a streaming reader. `size` is the total ROM
 // length in bytes. Returns the mapper byte (1..14, never 10/11/15..18 which
 // are reserved for system slots) or 0 if the format could not be identified.
-static inline uint8_t mapper_detect_stream(uint32_t size,
-                                           mapper_detect_reader_t reader,
-                                           void *user)
+// When `source` is not NULL it receives MAPPER_DETECT_SRC_* for a non-zero
+// result and 0 otherwise.
+static inline uint8_t mapper_detect_stream_ex(uint32_t size,
+                                              mapper_detect_reader_t reader,
+                                              void *user,
+                                              uint8_t *source)
 {
+    if (source) {
+        *source = 0;
+    }
     if (size > MAPPER_DETECT_MAX_ROM_SIZE || size < MAPPER_DETECT_MIN_ROM_SIZE) {
         return 0;
     }
@@ -300,8 +310,11 @@ static inline uint8_t mapper_detect_stream(uint32_t size,
     // ---- Step 1: openMSX SHA1 database lookup ----
     uint8_t db_type = romdb_lookup(sha1);
     if (db_type) {
+        if (source) *source = MAPPER_DETECT_SRC_ROMDB;
         return db_type;
     }
+    // Every remaining non-zero result comes from the heuristics.
+    if (source) *source = MAPPER_DETECT_SRC_HEURISTIC;
 
     // openMSX-style: subtract 1 from ASCII8 if non-zero. Applied here so the
     // post-pass rules use the corrected scores without affecting raw counts.
@@ -313,26 +326,24 @@ static inline uint8_t mapper_detect_stream(uint32_t size,
     bool ab0    = have_hdr0    && (hdr0[0]    == 'A' && hdr0[1]    == 'B');
     bool ab4000 = have_hdr_4000 && (hdr_4000[0] == 'A' && hdr_4000[1] == 'B');
 
+    // Signatures at offset 0x10 come first, whatever the header looks like
+    // (openMSX guessRomType() does the same).
+    if (have_hdr16) {
+        if (memcmp(hdr16, "ASCII16X", 8) == 0) return MAPPER_DETECT_ASCII16X;
+        if (memcmp(hdr16, "ROM_NEO8", 8) == 0) return MAPPER_DETECT_NEO8;
+        if (memcmp(hdr16, "ROM_NE16", 8) == 0) return MAPPER_DETECT_NEO16;
+    }
+
+    // ROMs under 64KB never bank switch (openMSX treats them as plain), so
+    // they are classified by layout only and never by opcode scoring: RAM
+    // variables at 0x8000/0xA000 would otherwise read as Konami bank writes.
     if (ab0 && size == 16384u) {
         return MAPPER_DETECT_PLAIN16;
     }
 
+    // Plain 32KB: a second "AB" at 0x4000 is just another page header.
     if (ab0 && size <= 32768u) {
-        if (ab4000) return MAPPER_DETECT_PLANAR48; // Planar32 layout
         return MAPPER_DETECT_PLAIN32;
-    }
-
-    if (ab0 && have_hdr16) {
-        // ASCII16-X signature: "ASCII16X" at offset 0x10
-        static const char ascii16x_sig[] = "ASCII16X";
-        if (memcmp(hdr16, ascii16x_sig, 8) == 0) {
-            return MAPPER_DETECT_ASCII16X;
-        }
-        // NEO-8 / NEO-16 signatures at offset 0x10
-        static const char neo8_sig[]  = "ROM_NEO8";
-        static const char neo16_sig[] = "ROM_NE16";
-        if (memcmp(hdr16, neo8_sig, 8) == 0)  return MAPPER_DETECT_NEO8;
-        if (memcmp(hdr16, neo16_sig, 8) == 0) return MAPPER_DETECT_NEO16;
     }
 
     // Manbow2: 512KB ROM with "AB" header and "Manbow 2" string at 0x28000.
@@ -346,18 +357,21 @@ static inline uint8_t mapper_detect_stream(uint32_t size,
         return MAPPER_DETECT_PLANAR48;
     }
 
-    // 64KB planar ROMs may only expose AB at 0x4000.
-    if (size == 65536u && ab4000) {
+    // A 64KB ROM without "AB" at 0 is plain (planar); with it, it may be
+    // banked, so it goes through the scoring below.
+    if (size == 65536u && !ab0) {
         return MAPPER_DETECT_PLANAR64;
     }
 
-    // ---- Step 3: heuristic scoring on larger ROMs ----
-    if (size > 32768u) {
+    // ---- Step 3: heuristic scoring, ROMs of 64KB and up ----
+    if (size >= 65536u) {
+        // Listed in openMSX's RomType order so that a tie goes to the same
+        // type: ASCII8 < ASCII16 < Konami < Konami SCC.
         struct { unsigned int score; uint8_t type; } cands[4] = {
-            { konami_scc_score, MAPPER_DETECT_KONAMI_SCC },
-            { konami_score,     MAPPER_DETECT_KONAMI     },
             { ascii8_score,     MAPPER_DETECT_ASCII8     },
-            { ascii16_score,    MAPPER_DETECT_ASCII16    }
+            { ascii16_score,    MAPPER_DETECT_ASCII16    },
+            { konami_score,     MAPPER_DETECT_KONAMI     },
+            { konami_scc_score, MAPPER_DETECT_KONAMI_SCC }
         };
         uint8_t best_type = 0;
         unsigned int best_score = 0;
@@ -370,14 +384,16 @@ static inline uint8_t mapper_detect_stream(uint32_t size,
         if (best_type) return best_type;
 
         // Fallback: no mapper writes detected — disambiguate based on raw
-        // 16-bit immediate counts and the observed AB headers.
+        // 16-bit immediate counts and the observed AB headers. openMSX falls
+        // back to Generic 8KB here; the raw counts pick the 16KB flavour when
+        // they favour it.
         if (konami_score == 0u && konami_scc_score == 0u &&
             ascii8_score == 0u && ascii16_score == 0u)
         {
-            if (size == 65536u && (ab0 || ab4000)) {
+            if (size == 65536u && ab4000) {
                 return MAPPER_DETECT_PLANAR64;
             }
-            if (size > 65536u && ab0 && ((size % 16384u) == 0u)) {
+            if (ab0 && ((size % 16384u) == 0u)) {
                 return (raw_77ff > (raw_6800 + raw_7800))
                        ? MAPPER_DETECT_ASCII16
                        : MAPPER_DETECT_ASCII8;
@@ -385,7 +401,15 @@ static inline uint8_t mapper_detect_stream(uint32_t size,
         }
     }
 
+    if (source) *source = 0;
     return 0;
+}
+
+static inline uint8_t mapper_detect_stream(uint32_t size,
+                                           mapper_detect_reader_t reader,
+                                           void *user)
+{
+    return mapper_detect_stream_ex(size, reader, user, 0);
 }
 
 // Convenience wrapper: detect from an in-memory buffer (whole ROM).

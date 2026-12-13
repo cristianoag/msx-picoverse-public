@@ -1,13 +1,14 @@
 param([string]$CC = "gcc")
 $ErrorActionPreference = "Stop"
 $root = Split-Path $PSScriptRoot
-$source = Get-Content (Join-Path $root "pico\explorer\explorer.c") -Raw
+. (Join-Path $PSScriptRoot "common.ps1")
+$source = Get-ExplorerSource $root
 $start = $source.IndexOf("static void prepare_rom_audio_handoff_pool(void)")
 $end = $source.IndexOf("static struct audio_buffer_pool *claim_rom_audio_handoff_pool(void)", $start)
 if ($start -lt 0 -or $end -le $start) { throw "Cannot locate production handoff function" }
 $samples = [regex]::Match($source, '(?m)^#define SCC_AUDIO_BUFFER_SAMPLES\s+(\d+)')
 if (!$samples.Success) { throw "Missing game buffer size" }
-$mp3 = Get-Content (Join-Path $root "pico\explorer\audio\mp3.c") -Raw
+$mp3 = Get-Content (Join-Path $root "pico\explorer\src\mp3\mp3.c") -Raw
 $count = [regex]::Match($mp3, '(?m)^#define MP3_I2S_BUFFER_COUNT\s+(\d+)')
 if (!$count.Success) { throw "Missing MP3 producer buffer count" }
 if ($source -notmatch 'if \(!wavegame_active && \(cartridge_audio \|\| psg_emulation\)\)\s+prepare_rom_audio_handoff_pool\(\);') {
@@ -31,10 +32,10 @@ try {
     $obj = Join-Path $temp "emu2413.o"
     & $CC -std=c11 -O0 -include (Join-Path $PSScriptRoot "handoff_allocator.h") `
         -Dmalloc=handoff_malloc -Dcalloc=handoff_calloc -Dfree=handoff_free `
-        -c (Join-Path $root "pico\explorer\audio\emu2413.c") -o $obj
+        -c (Join-Path $root "pico\explorer\src\audio\chips\emu2413.c") -o $obj
     if ($LASTEXITCODE -ne 0) { throw "OPLL test compilation failed" }
     $exe = Join-Path $temp "handoff.exe"
-    & $CC -std=c11 -Wall -Wextra -Werror -I $temp -I (Join-Path $root "pico\explorer\audio") `
+    & $CC -std=c11 -Wall -Wextra -Werror -I $temp -I (Join-Path $root "pico\explorer\src\audio\chips") `
         (Join-Path $PSScriptRoot "audio_handoff.c") $obj -lm -o $exe
     if ($LASTEXITCODE -ne 0) { throw "Handoff test compilation failed" }
     & $exe

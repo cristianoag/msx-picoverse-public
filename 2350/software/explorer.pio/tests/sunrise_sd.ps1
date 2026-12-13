@@ -1,8 +1,9 @@
 param([string]$CC = "gcc")
 $ErrorActionPreference = "Stop"
 $root = Split-Path $PSScriptRoot
-$storage = Join-Path $root "pico\explorer\storage"
-$firmware = Get-Content (Join-Path $root "pico\explorer\explorer.c") -Raw
+$storage = Join-Path $root "pico\explorer\src\storage"
+. (Join-Path $PSScriptRoot "common.ps1")
+$firmware = Get-ExplorerSource $root
 $menu = Get-Content (Join-Path $root "msx\src\menu.h") -Raw
 $screen = Get-Content (Join-Path $root "msx\src\screen_rom.c") -Raw
 $sdHeader = Get-Content (Join-Path $storage "sunrise_sd.h") -Raw

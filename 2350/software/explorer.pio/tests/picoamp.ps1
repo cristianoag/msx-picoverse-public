@@ -2,7 +2,8 @@ param([string]$CC = "gcc")
 $ErrorActionPreference = "Stop"
 $root = Split-Path $PSScriptRoot
 $pico = Join-Path $root "pico\explorer"
-$engine = Join-Path $pico "picoamp\pvaudio"
+$src = Join-Path $pico "src"
+$engine = Join-Path $src "picoamp\pvaudio"
 $fatfs = Join-Path $pico "lib\no-OS-FatFS-SD-SDIO-SPI-RPi-Pico\src"
 $mp3 = Join-Path $pico "lib\picomp3lib\src"
 $rom = Join-Path $root "resources\PICOAMP.ROM"
@@ -51,7 +52,7 @@ function Get-CFunction([string]$source, [string]$name) {
 
 try {
     $sources = @((Join-Path $PSScriptRoot "picoamp.c"),
-        (Join-Path $pico "audio\emu2413.c"), (Join-Path $pico "picoamp\mp3_alloc_dispatch.c"),
+        (Join-Path $src "audio\chips\emu2413.c"), (Join-Path $src "picoamp\mp3_alloc_dispatch.c"),
         (Join-Path $engine "tests\host_hal.c"), (Join-Path $engine "tests\host_esp.c"),
         (Join-Path $fatfs "ff15\source\ff.c"), (Join-Path $fatfs "ff15\source\ffunicode.c"),
         (Join-Path $fatfs "ff15\source\ffsystem.c"))
@@ -85,8 +86,8 @@ static inline void *memmem(const void *h, size_t hl, const void *n, size_t nl)
 "@)
     & $CC -std=gnu11 -O0 -Wall -Wextra -Wno-unused-parameter -Wno-sign-compare -DPVA_HOST `
         -include $portable -include $compat `
-        -DMPDEC_ALLOCATOR=pv_mp3_alloc -include (Join-Path $pico "picoamp\mp3_alloc_dispatch.h") `
-        -I $pico -I $engine -I (Join-Path $engine "tjpgd") -I (Join-Path $fatfs "include") -I (Join-Path $fatfs "ff15\source") -I $mp3 `
+        -DMPDEC_ALLOCATOR=pv_mp3_alloc -include (Join-Path $src "picoamp\mp3_alloc_dispatch.h") `
+        -I $src -I $engine -I (Join-Path $engine "tjpgd") -I (Join-Path $fatfs "include") -I (Join-Path $fatfs "ff15\source") -I $mp3 `
         @sources -lm -o $exe
     if ($LASTEXITCODE -ne 0) { throw "PicoAmp engine test compilation failed" }
     Push-Location $work

@@ -2,7 +2,8 @@ param([string]$CC = "gcc")
 $ErrorActionPreference = "Stop"
 $root = Split-Path $PSScriptRoot
 $explorer = Join-Path $root "pico\explorer"
-$firmware = Get-Content (Join-Path $explorer "explorer.c") -Raw
+. (Join-Path $PSScriptRoot "common.ps1")
+$firmware = Get-ExplorerSource $root
 $lib = Join-Path $explorer "lib"
 $work = Join-Path $PSScriptRoot (".wavegame-" + [guid]::NewGuid().ToString("N"))
 New-Item -ItemType Directory $work | Out-Null
@@ -22,10 +23,10 @@ function Get-CFunction([string]$name) {
 }
 
 try {
-    # Part 1: the real audio/mp3.c (effects stream, queue, status) on the host.
+    # Part 1: the real src/mp3/mp3.c (effects stream, queue, status) on the host.
     $exe = Join-Path $work "wavegame_audio.exe"
     & $CC -std=gnu11 -O1 -Wall -Wextra -Werror -Wno-unused-function -Wno-unused-variable `
-        -I (Join-Path $PSScriptRoot "wavegame_stubs") -I (Join-Path $explorer "audio") `
+        -I (Join-Path $PSScriptRoot "wavegame_stubs") -I (Join-Path $explorer "src\mp3") -I (Join-Path $explorer "src") `
         -I (Join-Path $lib "no-OS-FatFS-SD-SDIO-SPI-RPi-Pico\src\ff15\source") `
         -I (Join-Path $lib "no-OS-FatFS-SD-SDIO-SPI-RPi-Pico\src\include") `
         -I (Join-Path $lib "picomp3lib\src") `

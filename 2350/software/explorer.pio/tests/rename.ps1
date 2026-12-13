@@ -4,7 +4,8 @@ $ErrorActionPreference = "Stop"
 # Runs the production microSD rename helpers (R) on the host and checks how the
 # MSX menu and the Pico firmware are wired together for the rename command.
 $root = Split-Path $PSScriptRoot
-$firmware = Get-Content (Join-Path $root "pico\explorer\explorer.c") -Raw
+. (Join-Path $PSScriptRoot "common.ps1")
+$firmware = Get-ExplorerSource $root
 $menuHeader = Get-Content (Join-Path $root "msx\src\menu.h") -Raw
 $menu = Get-Content (Join-Path $root "msx\src\menu.c") -Raw
 

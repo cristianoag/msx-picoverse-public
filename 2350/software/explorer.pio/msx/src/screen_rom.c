@@ -81,6 +81,8 @@ static unsigned char cur_waiting_mapper;
    so the "(detected)" suffix is dropped. Covers a mapper cycled with
    Left/Right and one restored from a saved .PVC file. */
 static unsigned char cur_mapper_overridden;
+/* CTRL_MAPPER_SRC read when the options were loaded: picks the suffix. */
+static unsigned char cur_mapper_source;
 /* The firmware updates its in-memory record as soon as a mapper is forced,
    so on re-entry a saved override is indistinguishable from a detection.
    Remember the entry the user last changed to keep the label right. */
@@ -109,7 +111,7 @@ static void clear_query_tail(unsigned char start) {
 
 static unsigned char record_is_system_rom(const ROMRecord *record) {
     unsigned char mapper_code = record_mapper_code(record->Mapper);
-    return (mapper_code >= 9 && mapper_code <= 11) || (mapper_code >= 15 && mapper_code <= 21) || (mapper_code >= 23 && mapper_code <= MAPPER_PICOAMP);
+    return (mapper_code >= 10 && mapper_code <= 11) || (mapper_code >= 15 && mapper_code <= 21) || (mapper_code >= 23 && mapper_code <= MAPPER_PICOAMP);
 }
 
 static unsigned char record_is_wifi_capable_system_rom(const ROMRecord *record) {
@@ -164,7 +166,7 @@ static unsigned char record_supports_msx_music(const ROMRecord *record) {
 static unsigned char record_supports_opl4_game(const ROMRecord *record) {
     unsigned char mapper_code = record_mapper_code(record->Mapper);
     return !record_is_folder(record) && !record_is_system_rom(record) &&
-           ((mapper_code >= 1 && mapper_code <= 8) || mapper_code == 12 || mapper_code == 13 || mapper_code == 14 ||
+           ((mapper_code >= 1 && mapper_code <= 9) || mapper_code == 12 || mapper_code == 13 || mapper_code == 14 ||
             mapper_code == 22);
 }
 
@@ -210,6 +212,7 @@ static unsigned char send_load_options(unsigned int index, unsigned char *audio_
     sd_partition_count = 0;
     sd_partition_mask = 0;
     unsigned char options_ack = run_ctrl_cmd(CMD_LOAD_OPTIONS);
+    cur_mapper_source = Peek(CTRL_MAPPER_SRC) & 3;
     current_wavegame_rom = Peek(CTRL_WAVEGAME_ROM) ? 1 : 0;
     if (!options_ack) {
         return 0;
@@ -398,6 +401,7 @@ void show_rom_screen(unsigned int index) {
     cur_record = record;
     cur_waiting_mapper = 0;
     cur_mapper_overridden = (forced_mapper_valid && forced_mapper_index == index) ? 1 : 0;
+    cur_mapper_source = 0;
     cur_audio_profile = AUDIO_PROFILE_NONE;
     cur_psg_enabled = 1;
     cur_wifi_enabled = 0;
@@ -995,7 +999,7 @@ static void show_mp3_screen(unsigned int index) {
 
 static void build_mapper_text(const ROMRecord *record, int waiting_mapper, char *out) {
     /* Callers pass a 48-byte buffer and the longest result is
-       "ASC16X-FR (detected)" at 20 characters, so no truncation is needed. */
+       "ASC16X-FR (heuristic)" at 21 characters, so no truncation is needed. */
     if (!out) {
         return;
     }
@@ -1012,7 +1016,8 @@ static void build_mapper_text(const ROMRecord *record, int waiting_mapper, char 
 
     strcpy(out, mapper_description(record->Mapper));
     if (!cur_mapper_overridden) {
-        strcat(out, " (detected)");
+        static const char *const source_text[] = {" (detected)", " (romdb)", " (heuristic)", " (filename)"};
+        strcat(out, source_text[cur_mapper_source]);
     }
 }
 

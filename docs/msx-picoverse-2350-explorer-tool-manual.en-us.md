@@ -110,7 +110,7 @@ Select PicoAmp with Enter, choose **Wifi: Yes** if you have an ESP-01 already co
 - Q exits to BASIC while playback continues; it does not return to Explorer. Power-cycle the cartridge/MSX to return to the Explorer menu.
 - The bundled openMSX add-on can list the entry but explicitly refuses to launch it: it does not emulate the RP2350 audio engine.
 
-The ROM and engine 0.21 come from the `main` branch of [Jzzy-dev's PicoAmp project](https://github.com/Jzzy-dev/msx-picoplay-picoamp) (commit `acb93df`: [release 1.8](https://github.com/Jzzy-dev/msx-picoplay-picoamp/releases) plus the clock-bars fix), under the upstream CC BY-NC-SA 4.0 notices. The ROM is stored in `2350/software/explorer.pio/resources/PICOAMP.ROM`; the tool Makefile generates `tool/src/picoamp_rom.h` with `xxd`, like the other embedded ROMs. The Explorer-owned engine and hardware adapter live in `pico/explorer/picoamp/`.
+The ROM and engine 0.21 come from the `main` branch of [Jzzy-dev's PicoAmp project](https://github.com/Jzzy-dev/msx-picoplay-picoamp) (commit `acb93df`: [release 1.8](https://github.com/Jzzy-dev/msx-picoplay-picoamp/releases) plus the clock-bars fix), under the upstream CC BY-NC-SA 4.0 notices. The ROM is stored in `2350/software/explorer.pio/resources/PICOAMP.ROM`; the tool Makefile generates `tool/src/picoamp_rom.h` with `xxd`, like the other embedded ROMs. The Explorer-owned engine and hardware adapter live in `pico/explorer/src/picoamp/`.
 
 The adapter keeps the 64 KB ROM, the 8 KB core-1 stack and the 4 KB ESP receive ring in the retired menu-record workspace, borrows the inactive 128 KB OPLL table for the engine arena, and uses 256 KB of PSRAM for streams and auxiliary buffers (the radio buffer, the station directory, news and a 48 KB block for the online covers and logos). The active MSX bus loop/window stays in internal SRAM. It adopts a live Explorer preview audio pool rather than reinitializing the I2S singleton. The menu/WAVEGAME and PicoAmp MP3 paths share an allocator dispatcher; no decoder arena is taken from the menu audio heap.
 
@@ -383,7 +383,7 @@ Press `F5` on any screen (lists, search and rename input, ROM details, the MP3 p
 - **Left/Right**: Previous / next page. Any other key closes the help and returns to the previous screen. `F1`, `F2`, `F3` and `F4` also close it and then switch source or open WiFi setup.
 - Line 24 shows `Help N/M - LEFT/RIGHT page, key closes`.
 - In 80 columns the pages use the full width and give a longer explanation of each key and option; the 40-column pages are a shorter version of the same pages.
-- The text is not stored in the menu ROM: the menu asks the Pico firmware for one page at a time (`CMD_HELP_PAGE`, `CMD_HELP_END`), which keeps the menu ROM small. To change a text, edit `pico/explorer/help_text.h` (both column sets must keep the same pages and fit 19 rows of 39/78 characters, which `tests/large_rom.ps1` checks), then rebuild the firmware and run `make` in the `openmsx` folder to refresh the add-on's `help.txt`.
+- The text is not stored in the menu ROM: the menu asks the Pico firmware for one page at a time (`CMD_HELP_PAGE`, `CMD_HELP_END`), which keeps the menu ROM small. To change a text, edit `pico/explorer/src/menu/help_text.h` (both column sets must keep the same pages and fit 19 rows of 39/78 characters, which `tests/large_rom.ps1` checks), then rebuild the firmware and run `make` in the `openmsx` folder to refresh the add-on's `help.txt`.
 
 ### Folder navigation workflow
 

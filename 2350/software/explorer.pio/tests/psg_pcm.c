@@ -10,6 +10,8 @@
 
 #define __not_in_flash_func(name) name
 #define __no_inline_not_in_flash_func(name) name
+#define __scratch_x(group)
+#define __scratch_y(group)
 typedef unsigned spin_lock_t;
 static spin_lock_t lock;
 static spin_lock_t *main_psg_lock = &lock;
@@ -43,6 +45,25 @@ static void build_edges(const uint8_t *rom) {
         edges[edge_count++].vol = vol;
         t += (41.0 * (rom[i] ? rom[i] : 256) + 130.0) * cycle;
         if (rom[i]) vol ^= 15;
+    }
+    total_us = t;
+}
+
+// Pulse-width modulation as the Prince of Persia MSX2+ mixer does it: a volume pulse every
+// `period` us whose width (1..max_width us) carries the sample.
+static void build_pwm(double period, double max_width) {
+    edge_count = 0;
+    double t = 5000;
+    for (unsigned i = 0; i < 1500; ++i) {
+        double phase = t / 1e6 * 2 * 3.14159265358979;
+        double s = (sin(phase * 440) + 0.7 * sin(phase * 660) + 0.5 * sin(phase * 261)) / 2.2;
+        double width = max_width * (0.5 + 0.5 * s);
+        if (width < 1) width = 1;
+        edges[edge_count].t = t;
+        edges[edge_count++].vol = 13;
+        edges[edge_count].t = t + width;
+        edges[edge_count++].vol = 0;
+        t += period;
     }
     total_us = t;
 }
@@ -106,12 +127,30 @@ static double best_correlation(const int16_t *out, unsigned n) {
         }
         ideal[s] = sum / STEP_US;
     }
+    // The mirror removes DC (about 55 Hz high-pass) and low-passes pulse-width sound, so
+    // compare both signals after the same high-pass and a ~3.7 kHz box filter.
+    static double hx[200000], hy[200000], fx[200000], fy[200000];
+    double px = 0, py = 0, qx = 0, qy = 0;
+    for (unsigned s = 0; s < slots; ++s) { qx = ideal[s] - px + qx * (1 - 1.0 / 128); px = ideal[s]; hx[s] = qx; }
+    for (unsigned s = 0; s < n; ++s) { qy = out[s] - py + qy * (1 - 1.0 / 128); py = out[s]; hy[s] = qy; }
+    for (unsigned s = 0; s < slots; ++s) {
+        double sx = 0;
+        unsigned c = 0;
+        for (unsigned k = 0; k < 12 && k <= s; ++k, ++c) sx += hx[s - k];
+        fx[s] = sx / c;
+    }
+    for (unsigned s = 0; s < n; ++s) {
+        double sy = 0;
+        unsigned c = 0;
+        for (unsigned k = 0; k < 12 && k <= s; ++k, ++c) sy += hy[s - k];
+        fy[s] = sy / c;
+    }
     double best = -1;
     for (unsigned delay = 0; delay < 1500; ++delay) {
         double sx = 0, sy = 0, sxx = 0, syy = 0, sxy = 0;
         unsigned count = 0;
         for (unsigned s = 0; s + delay < n && s < slots; ++s) {
-            double x = ideal[s], y = out[s + delay];
+            double x = fx[s], y = fy[s + delay];
             sx += x; sy += y; sxx += x * x; syy += y * y; sxy += x * y;
             ++count;
         }
@@ -148,6 +187,30 @@ int main(int argc, char **argv) {
     assert(dropped == 0);
     assert(r_paced > 0.9);
     assert(r_paced > r_flat + 0.2);
+
+    // The pulse width is the signal: even pulses shorter than one output sample must survive,
+    // and ~20 writes/ms must fit the queue.
+    static const double widths[] = { 60, 25, 12 };
+    for (unsigned i = 0; i < 3; ++i) {
+        build_pwm(100, widths[i]);
+        samples = (unsigned)((total_us + 60000) / STEP_US);
+        psg_setup();
+        dropped = 0;
+        render(paced, samples, false);
+        double r = best_correlation(paced, samples);
+        int peak = 0;
+        for (unsigned s = samples / 4; s < samples / 2; ++s) {
+            int v = paced[s] < 0 ? -paced[s] : paced[s];
+            if (v > peak) peak = v;
+        }
+        printf("PWM, 100 us period, pulses up to %.0f us: correlation %.3f, peak %d, dropped %u\n",
+               widths[i], r, peak, dropped);
+        fflush(stdout);
+        assert(dropped == 0);
+        assert(r > 0.85);
+        // Quiet modulation is lifted to a level well above the unamplified ~200-800 peak.
+        assert(peak > 900 && peak < 4000);
+    }
 
     // Ordinary music never enters the timed path: a frame of register writes applies at once.
     psg_setup();

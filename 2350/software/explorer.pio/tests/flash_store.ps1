@@ -5,7 +5,8 @@ $ErrorActionPreference = "Stop"
 # D = delete a flash entry) against a simulated 16 MB NOR flash that is loaded
 # from a real UF2 built by the packaged Explorer tool.
 $root = Split-Path $PSScriptRoot
-$firmware = Get-Content (Join-Path $root "pico\explorer\explorer.c") -Raw
+. (Join-Path $PSScriptRoot "common.ps1")
+$firmware = Get-ExplorerSource $root
 $cmake = Get-Content (Join-Path $root "pico\explorer\CMakeLists.txt") -Raw
 
 function Get-CFunction([string]$source, [string]$name) {
@@ -31,7 +32,7 @@ if ($cmake -notmatch 'PICO_FLASH_SIZE_BYTES=\$\{EXPLORER_FLASH_SIZE_BYTES\}') {
 # Layout constants and the record type come straight from the firmware.
 $names = 'ROM_NAME_MAX|MAX_FLASH_RECORDS|ROM_RECORD_SIZE|MENU_ROM_SIZE|CONFIG_AREA_SIZE|WIFI_(?:CONFIG|BIOS)_(?:FLASH_OFFSET|ROM_SIZE)|(?:FMPAC|SFG|MSXAUDIO)_BIOS_(?:FLASH_OFFSET|ROM_SIZE)|NEXTOR_DSK_(?:FLASH_OFFSET|ROM_SIZE)|YRW801_(?:FLASH_OFFSET|ROM_SIZE)|SD_PATH_MAX|MIN_ROM_SIZE|RENAME_NAME_MAX|SOURCE_SD_FLAG|FOLDER_FLAG|MP3_FLAG|SOURCE_MODE_FLASH|SOURCE_MODE_SD|MAPPER_DSK|MAPPER_ASCII16X_FR|SD_ROM_MAX_SIZE|AUDIO_PROFILE_MSX_MUSIC|FLASH_COPY_\w+|FLASH_JOB_YIELD_US|CTRL_\w+|FH_\w+|MP3_\w+|DATA_BASE_ADDR|DATA_BUFFER_SIZE'
 $types = (([regex]::Matches($firmware, "(?m)^#define (?:$names)\b[^\r\n]*") | ForEach-Object { $_.Value }) -join "`n") + "`n"
-$picoHeader = Get-Content (Join-Path $root "pico\explorer\explorer.h") -Raw
+$picoHeader = Get-Content (Join-Path $root "pico\explorer\src\core\explorer.h") -Raw
 $types += [regex]::Match($picoHeader, "(?m)^#define PSRAM_TOTAL_SIZE\b[^\r\n]*").Value + "`n"
 $record = [regex]::Match($firmware, "typedef struct \{[^}]*\}\s*ROMRecord;")
 if (!$record.Success) { throw "Cannot find ROMRecord" }
@@ -106,7 +107,7 @@ try {
     [IO.File]::WriteAllText((Join-Path $work "flash-store-types.h"), $types)
     [IO.File]::WriteAllText((Join-Path $work "flash-store-production.h"), $code)
     $exe = Join-Path $work "flash-store-test.exe"
-    & $CC -std=c11 -Wall -Wextra -Werror "-DPICO_FLASH_SIZE_BYTES=$($flashSize.Groups[1].Value)u" -I $work -I (Join-Path $root "pico\explorer") (Join-Path $PSScriptRoot "flash_store.c") -o $exe
+    & $CC -std=c11 -Wall -Wextra -Werror "-DPICO_FLASH_SIZE_BYTES=$($flashSize.Groups[1].Value)u" -I $work -I (Join-Path $root "pico\explorer\src\romdb") (Join-Path $PSScriptRoot "flash_store.c") -o $exe
     if ($LASTEXITCODE -ne 0) { throw "Flash store host test compilation failed" }
 
     $creator = Join-Path $root "tool\dist\explorer.exe"

@@ -1,4 +1,4 @@
-// Host tests for the Sunrise IDE .DSK backend (pico/explorer/storage/sunrise_dsk.c).
+// Host tests for the Sunrise IDE .DSK backend (pico/explorer/src/storage/sunrise_dsk.c).
 // The production file is compiled as-is against stub Pico/FatFs headers; each
 // service_system_audio() call ends one iteration of the Core 1 loop.
 #include <assert.h>

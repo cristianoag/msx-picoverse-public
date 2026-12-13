@@ -256,7 +256,15 @@ static void test_profiles(void) {
     record.Mapper = 1;
     assert(audio_profile_is_supported(&record, AUDIO_PROFILE_MSX_MUSIC));
     assert(resolve_audio_mode(1, AUDIO_PROFILE_MSX_MUSIC) == AUDIO_MODE_MSX_MUSIC);
-    for (uint8_t mapper = 1; mapper <= MAPPER_DSK; ++mapper) {
+    // Neo-16 is a plain game mapper: it takes every cartridge-side profile.
+    record.Mapper = 9;
+    assert(audio_profile_is_supported(&record, AUDIO_PROFILE_MSX_MUSIC));
+    assert(audio_profile_is_supported(&record, AUDIO_PROFILE_DUAL_PSG));
+    assert(audio_profile_is_supported(&record, AUDIO_PROFILE_SCC_EXTERNAL));
+    assert(audio_profile_is_supported(&record, AUDIO_PROFILE_YM2151_SFG05));
+    assert(resolve_audio_mode(9, AUDIO_PROFILE_MSX_MUSIC) == AUDIO_MODE_MSX_MUSIC);
+    assert(resolve_audio_mode(9, AUDIO_PROFILE_DUAL_PSG) == AUDIO_MODE_DUAL_PSG);
+    assert(!record_is_system_rom(&record));    for (uint8_t mapper = 1; mapper <= MAPPER_DSK; ++mapper) {
         record.Mapper = mapper;
         bool franky = mapper <= 18 || mapper == 22 || mapper == 23;
         assert(audio_profile_is_supported(&record, AUDIO_PROFILE_SN76489_FRANKY) == franky);
@@ -267,7 +275,7 @@ static void test_profiles(void) {
         // OPL4 / MoonSound (22 kHz): the game ROMs of the external game loop
         // (ASCII16-X FR included), the Nextor Sunrise SYSTEM ROMs and DSKs. Not
         // Carnivore2 or MegaRAM (no PSRAM left for the 2 MB sample RAM) or PicoAmp.
-        bool opl4_game = (mapper >= 1 && mapper <= 8) || mapper == 12 || mapper == 13 || mapper == 14 || mapper == 22;
+        bool opl4_game = (mapper >= 1 && mapper <= 9) || mapper == 12 || mapper == 13 || mapper == 14 || mapper == 22;
         bool opl4 = opl4_game || mapper == 10 || mapper == 11 || mapper == 15 || mapper == 16 || mapper == MAPPER_DSK;
         assert(audio_profile_is_supported(&record, AUDIO_PROFILE_OPL4_22K) == opl4);
         assert((resolve_audio_mode(mapper, AUDIO_PROFILE_OPL4_22K) == AUDIO_MODE_OPL4_22K) == opl4);

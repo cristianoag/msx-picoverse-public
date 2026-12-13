@@ -1,4 +1,4 @@
-// Host tests for dsk_build_write_map() in pico/explorer/explorer.c.
+// Host tests for dsk_build_write_map() in pico/explorer/src/storage/rom_loader.inc.
 // The production function runs against the real FatFs (ff15) on a RAM disk, so
 // the cluster-chain -> card LBA math is checked against actual FAT16 and exFAT
 // layouts, including fragmented and read-only images.

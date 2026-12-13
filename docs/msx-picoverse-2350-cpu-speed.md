@@ -199,7 +199,7 @@ assumes.
 |---|---|
 | `2350/software/explorer.pio/msx/src/menu.h` | `CPU_MODE_*` values, `CTRL_CPU_MODE` (`0xBFA2`) |
 | `2350/software/explorer.pio/msx/src/screen_rom.c` | machine probe, `CPU` option row, load/save plumbing |
-| `2350/software/explorer.pio/pico/explorer/explorer.c` | `.PVC` byte 10, `ctrl_cpu_mode` read-back, `cpu_mode_launch` gating, `build_boot_stub()` / `find_boot_stub_slot()` / `apply_boot_patches()` |
+| `2350/software/explorer.pio/pico/explorer/src/` | `.PVC` byte 10 and `ctrl_cpu_mode` read-back (`browser/rom_options.inc`), `cpu_mode_launch` gating, `build_boot_stub()` / `find_boot_stub_slot()` / `apply_boot_patches()` (`core/boot_patches.inc`) |
 
 ---
 

@@ -5,9 +5,10 @@ $ErrorActionPreference = "Stop"
 # RAM disk. The firmware's ffconf.h is used unchanged except for FF_USE_CHMOD,
 # which the test needs to mark an image read-only.
 $root = Split-Path $PSScriptRoot
-$firmware = Get-Content (Join-Path $root "pico\explorer\explorer.c") -Raw
+. (Join-Path $PSScriptRoot "common.ps1")
+$firmware = Get-ExplorerSource $root
 $fatfs = Join-Path $root "pico\explorer\lib\no-OS-FatFS-SD-SDIO-SPI-RPi-Pico\src"
-$storage = Join-Path $root "pico\explorer\storage"
+$storage = Join-Path $root "pico\explorer\src\storage"
 
 function Get-CFunction([string]$source, [string]$name) {
     $match = [regex]::Match($source, "(?m)^(?:static[^\r\n]*|void )\b$name\b\)?\s*\([^;{]*\)\s*\{")

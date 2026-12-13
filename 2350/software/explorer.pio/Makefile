@@ -8,7 +8,7 @@
 ######################################################################
 
 # Shared version (can be overridden on the command line)
-VERSION ?= v2.65
+VERSION ?= v2.66
 
 # Sub-project locations
 MSX_DIR       := msx
@@ -36,7 +36,17 @@ CMAKE_MAKE_PROGRAM_FLAG := $(if $(CMAKE_MAKE_PROGRAM),-DCMAKE_MAKE_PROGRAM="$(CM
 PYTHON ?= python
 ROMDB_GEN := ../tools/gen_romdb.py
 
-.PHONY: all msx pico wifi-config tool openmsx romupdate clean
+# Host tests: run by tests/run_tests.ps1, which also writes the test report
+# (tests/report/test-report.md, test-report.html and junit.xml).
+ifeq ($(OS),Windows_NT)
+	POWERSHELL ?= powershell
+else
+	POWERSHELL ?= pwsh
+endif
+TEST_DIR    := tests
+REPORT_DIR  := $(TEST_DIR)/report
+
+.PHONY: all msx pico wifi-config tool openmsx romupdate test clean
 
 # The ROM database is refreshed first (a failed download only warns and the
 # committed romdb.h files are used), then the stages are built in order.
@@ -44,7 +54,7 @@ all:
 	-"$(MAKE)" romupdate
 	"$(MAKE)" tool openmsx
 
-# Refresh the ROM mapper SHA1 database (pico/explorer/romdb.h, tool/src/romdb.h)
+# Refresh the ROM mapper SHA1 database (pico/explorer/src/romdb/romdb.h, tool/src/romdb.h)
 # and the openMSX add-on table derived from the firmware header (romdb.txt)
 romupdate:
 	$(PYTHON) $(ROMDB_GEN)
@@ -69,6 +79,12 @@ tool: pico wifi-config
 # openMSX add-on (Tcl script + extension); independent of the other stages.
 openmsx:
 	"$(MAKE)" -C $(OPENMSX_DIR) VERSION=$(VERSION)
+
+# Runs every host test and writes the report. Tests that inspect build output
+# (menu size, MP3 memory budget, PicoAmp image) are skipped when it is missing:
+# run "make pico" first for full coverage. Fails if any test fails.
+test:
+	$(POWERSHELL) -NoProfile -ExecutionPolicy Bypass -File $(TEST_DIR)/run_tests.ps1 -ReportDir $(REPORT_DIR)
 
 clean:
 	-"$(MAKE)" -C $(MSX_DIR) clean VERSION=$(VERSION)

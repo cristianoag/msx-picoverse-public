@@ -805,6 +805,12 @@ static void test_mapper_ceiling(void) {
     rom[1] = 'B';
     memcpy(rom + 0x10, "ROM_NEO8", 8);
     assert(mapper_detect_buffer(rom, size) == MAPPER_DETECT_NEO8);
+    uint8_t source = 0xFF;
+    assert(mapper_detect_stream_ex(size, mapper_detect_membuf_reader, &(mapper_detect_membuf_t){ rom, size }, &source) ==
+           MAPPER_DETECT_NEO8 && source == MAPPER_DETECT_SRC_HEURISTIC);
+    memset(rom, 0, size);
+    assert(mapper_detect_stream_ex(size, mapper_detect_membuf_reader, &(mapper_detect_membuf_t){ rom, size }, &source) == 0 &&
+           source == 0);
     free(rom);
 }
 
@@ -812,6 +818,55 @@ static bool count_body(const uint8_t *data, uint16_t len, void *ctx) {
     (void)data;
     *(uint64_t *)ctx += len;
     return true;
+}
+
+// Heuristics follow openMSX guessRomType(): signatures first, ROMs under 64KB
+// are plain (never scored), 64KB without "AB" at 0 is plain, larger ROMs are
+// scored by `ld (nnnn),a` writes and ties go to the later RomType.
+static uint8_t detect_synthetic(uint32_t size, uint8_t ab0, uint8_t ab4000, uint16_t write_addr, unsigned writes) {
+    uint8_t *rom = calloc(size, 1);
+    assert(rom);
+    if (ab0) { rom[0] = 'A'; rom[1] = 'B'; }
+    if (ab4000) { rom[0x4000] = 'A'; rom[0x4001] = 'B'; }
+    memcpy(rom + 0x1000, "synthetic", 9); // keeps blank images out of the SHA1 database
+    for (unsigned i = 0; i < writes; i++) {
+        uint8_t *p = rom + 0x100 + i * 4u;
+        p[0] = 0x32;
+        p[1] = (uint8_t)write_addr;
+        p[2] = (uint8_t)(write_addr >> 8);
+    }
+    uint8_t type = mapper_detect_buffer(rom, size);
+    free(rom);
+    return type;
+}
+
+static void test_mapper_heuristics(void) {
+    assert(detect_synthetic(16384, 1, 0, 0, 0) == MAPPER_DETECT_PLAIN16);
+    assert(detect_synthetic(32768, 1, 1, 0, 0) == MAPPER_DETECT_PLAIN32);
+    assert(detect_synthetic(32768, 0, 1, 0, 0) == MAPPER_DETECT_PLANAR48);
+    // RAM writes at 0x8000 must not turn a plain ROM below 64KB into Konami.
+    assert(detect_synthetic(49152, 1, 0, 0x8000, 20) == 0);
+    assert(detect_synthetic(49152, 0, 1, 0x8000, 20) == MAPPER_DETECT_PLANAR48);
+    assert(detect_synthetic(65536, 0, 0, 0, 0) == MAPPER_DETECT_PLANAR64);
+    assert(detect_synthetic(65536, 0, 1, 0x8000, 20) == MAPPER_DETECT_PLANAR64);
+    assert(detect_synthetic(65536, 1, 1, 0, 0) == MAPPER_DETECT_PLANAR64);
+    assert(detect_synthetic(65536, 1, 1, 0x6800, 10) == MAPPER_DETECT_ASCII8);
+    assert(detect_synthetic(131072, 1, 0, 0x5000, 5) == MAPPER_DETECT_KONAMI_SCC);
+    assert(detect_synthetic(131072, 1, 0, 0x77FF, 5) == MAPPER_DETECT_ASCII16);
+    assert(detect_synthetic(131072, 1, 0, 0x6800, 5) == MAPPER_DETECT_ASCII8);
+    // 0x6000 scores Konami, ASCII8 (minus one) and ASCII16: Konami and ASCII16 tie.
+    assert(detect_synthetic(131072, 1, 0, 0x6000, 5) == MAPPER_DETECT_KONAMI);
+    // 0x7000 scores SCC, ASCII8 (minus one) and ASCII16: SCC and ASCII16 tie.
+    assert(detect_synthetic(131072, 1, 0, 0x7000, 5) == MAPPER_DETECT_KONAMI_SCC);
+    // No writes at all: Generic 8KB, or the 16KB flavour when the raw counts favour it.
+    assert(detect_synthetic(131072, 1, 0, 0, 0) == MAPPER_DETECT_ASCII8);
+    assert(detect_synthetic(131072, 0, 0, 0, 0) == 0);
+
+    uint8_t *rom = calloc(32768, 1);
+    assert(rom);
+    memcpy(rom + 0x10, "ASCII16X", 8);
+    assert(mapper_detect_buffer(rom, 32768) == MAPPER_DETECT_ASCII16X);
+    free(rom);
 }
 
 static void test_http_lengths(void) {
@@ -1462,6 +1517,7 @@ int main(int argc, char **argv) {
     test_large_counters();
     for (use_80_columns = 0; use_80_columns <= 1; use_80_columns++) test_launches();
     test_mapper_ceiling();
+    test_mapper_heuristics();
     test_http_lengths();
     test_sd_space_precision();
     test_page_records();

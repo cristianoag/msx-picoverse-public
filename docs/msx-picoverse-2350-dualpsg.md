@@ -226,9 +226,9 @@ Key Explorer files:
 
 - `2350/software/explorer.pio/msx/src/menu.h`
 - `2350/software/explorer.pio/msx/src/screen_rom.c`
-- `2350/software/explorer.pio/pico/explorer/explorer.c`
-- `2350/software/explorer.pio/pico/explorer/emu2149.c`
-- `2350/software/explorer.pio/pico/explorer/emu2149.h`
+- `2350/software/explorer.pio/pico/explorer/src/audio/psg.inc`
+- `2350/software/explorer.pio/pico/explorer/src/audio/chips/emu2149.c`
+- `2350/software/explorer.pio/pico/explorer/src/audio/chips/emu2149.h`
 
 ## Relationship with SCC/SCC+
 

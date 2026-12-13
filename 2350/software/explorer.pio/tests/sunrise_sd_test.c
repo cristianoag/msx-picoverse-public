@@ -103,7 +103,7 @@ typedef unsigned FRESULT;
 
 static uint8_t ctrl_ack_value, ctrl_mapper_value, ctrl_wavegame_rom, ctrl_audio_selection;
 static uint8_t ctrl_psg_emulation, ctrl_wifi_support, ctrl_megaram, ctrl_sd_partition;
-static uint8_t ctrl_audio_volume, ctrl_vdp_frequency, ctrl_cpu_mode;
+static uint8_t ctrl_audio_volume, ctrl_vdp_frequency, ctrl_cpu_mode, ctrl_mapper_source;
 static uint8_t vdp_freq_launch, cpu_mode_launch;
 static uint8_t rom_sram[BOOT_STUB_BLOCK0_END];
 static uint32_t rom_cached_size;
@@ -139,6 +139,7 @@ static bool sd_mount_card(void)
 static void quiesce_mp3_core1_before_sd_work(void) {}
 static uint16_t query_filtered_index(void) { return 0; }
 static bool wavegame_assets_detected_for_record(uint16_t index) { assert(index == 0); return false; }
+static uint8_t mapper_src_for_record(uint16_t index) { (void)index; return 0; }
 static bool build_pvc_options_path(uint16_t index, char *path, size_t size)
 {
     assert(index == 0 && size > strlen("/Nextor.flash.PVC"));

@@ -2,7 +2,8 @@ param([string]$CC = "gcc")
 $ErrorActionPreference = "Stop"
 
 $root = Split-Path $PSScriptRoot
-$firmware = Get-Content (Join-Path $root "pico\explorer\explorer.c") -Raw
+. (Join-Path $PSScriptRoot "common.ps1")
+$firmware = Get-ExplorerSource $root
 $menu = Get-Content (Join-Path $root "msx\src\screen_rom.c") -Raw
 
 function Get-CFunction([string]$source, [string]$name) {
@@ -34,7 +35,7 @@ $code += ([regex]::Matches($firmware, '(?m)^#define (?:AUDIO_PROFILE_|MAPPER_)\w
 $layoutNames = 'ROM_NAME_MAX|ROM_RECORD_SIZE|MENU_ROM_SIZE|CONFIG_AREA_SIZE|WIFI_(?:CONFIG|BIOS)_(?:FLASH_OFFSET|ROM_SIZE)|(?:FMPAC|SFG|MSXAUDIO)_BIOS_(?:FLASH_OFFSET|ROM_SIZE)|NEXTOR_DSK_(?:FLASH_OFFSET|ROM_SIZE)|YRW801_(?:FLASH_OFFSET|ROM_SIZE)'
 $code += "`n" + (([regex]::Matches($firmware, "(?m)^#define (?:$layoutNames)\b[^\r\n]*") |
     ForEach-Object { $_.Value }) -join "`n") + "`n"
-$header = Get-Content (Join-Path $root "pico\explorer\explorer.h") -Raw
+$header = Get-Content (Join-Path $root "pico\explorer\src\core\explorer.h") -Raw
 $code += "`n" + [regex]::Match($header, '(?m)^#define MAPPER_PAGES\b[^\r\n]*').Value + "`n"
 $code += (Get-CType "audio_mode_t") + "`n"
 $code += (Get-CType "fmpac_state_t") + "`nstatic fmpac_state_t system_fmpac;`n"
@@ -43,7 +44,7 @@ $code += (Get-CType "sunrise_scc_bus_t") + "`n"
 $code += (Get-CType "sunrise_mapper_bus_t") + "`n"
 $code += (Get-CType "bank8_ctx_t") + "`n"
 $code += (Get-CType "bank16_ctx_t") + "`n"
-foreach ($name in @("is_system_mapper", "is_megaram_mapper", "is_audio_system_mapper",
+foreach ($name in @("is_system_mapper", "is_megaram_mapper",
     "mapper_supports_scc_audio", "dsk_audio_mode_supported", "opl4_game_mapper_supported", "opl4_mapper_supported", "makoto_mapper_supported", "msxaudio_mapper_supported", "resolve_audio_mode", "mapper_page_from_reg",
     "fmpac_sram_enabled", "fmpac_handle_write", "fmpac_handle_read",
     "sunrise_fmpac_drain_writes", "sunrise_scc_drain_writes", "sunrise_mapper_drain_writes", "c2_handle_memory_write")) {

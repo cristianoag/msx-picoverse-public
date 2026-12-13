@@ -1,5 +1,5 @@
 // Host test for the Makoto YM2608 (OPNA) emulation core (audio/emu2608.cpp).
-#include "../pico/explorer/audio/emu2608.h"
+#include "../pico/explorer/src/audio/chips/emu2608.h"
 
 #include <cmath>
 #include <chrono>

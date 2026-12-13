@@ -1,14 +1,15 @@
 param([string]$CC = "gcc", [string]$Tcl = "tclsh", [switch]$HostOnly)
 $ErrorActionPreference = "Stop"
 $root = Split-Path $PSScriptRoot
-$firmware = Get-Content (Join-Path $root "pico\explorer\explorer.c") -Raw
+. (Join-Path $PSScriptRoot "common.ps1")
+$firmware = Get-ExplorerSource $root
 $menu = Get-Content (Join-Path $root "msx\src\menu.c") -Raw
 $header = Get-Content (Join-Path $root "msx\src\menu.h") -Raw
 $fh = Get-Content (Join-Path $root "msx\src\explorer_fh.c") -Raw
 $ui = Get-Content (Join-Path $root "msx\src\menu_ui.c") -Raw
 $screenRom = Get-Content (Join-Path $root "msx\src\screen_rom.c") -Raw
 $menuState = Get-Content (Join-Path $root "msx\src\menu_state.h") -Raw
-$dsk = Get-Content (Join-Path $root "pico\explorer\storage\sunrise_dsk.h") -Raw
+$dsk = Get-Content (Join-Path $root "pico\explorer\src\storage\sunrise_dsk.h") -Raw
 
 function Get-CFunction([string]$source, [string]$name) {
     $match = [regex]::Match($source, "(?m)^(?:static[^\r\n]*|(?:void|int|unsigned char|const char \*)[^\r\n]*)\b$name\b\)?\s*\([^;{]*\)\s*\{")
@@ -49,7 +50,7 @@ if ($helpHandler -notmatch "data == CMD_HELP_PAGE\)\s*\{\s*process_help_page_req
     throw "F5 help must be served by the firmware and close with CMD_HELP_END"
 }
 if ($menu -match "static const char help_text\[\]") {
-    throw "The help text belongs in pico/explorer/help_text.h, not in the menu ROM"
+    throw "The help text belongs in pico/explorer/src/menu/help_text.h, not in the menu ROM"
 }
 # The download folder (A): the Pico answers CMD_SET_DOWNLOAD_DIR without a refresh, the menu
 # reads the failure reason from CTRL_MAPPER, and downloads go to the resolved folder.
@@ -199,7 +200,7 @@ try {
     [IO.File]::WriteAllText((Join-Path $work "large-rom-types.h"), $types)
     [IO.File]::WriteAllText((Join-Path $work "large-rom-production.h"), $code)
     $exe = Join-Path $work "large-rom-test.exe"
-    & $CC -std=c11 -Wall -Wextra -Werror -I $work -I (Join-Path $root "pico\explorer") (Join-Path $PSScriptRoot "large_rom.c") -o $exe
+    & $CC -std=c11 -Wall -Wextra -Werror -I $work -I (Join-Path $root "pico\explorer\src\romdb") -I (Join-Path $root "pico\explorer\src\menu") (Join-Path $PSScriptRoot "large_rom.c") -o $exe
     if ($LASTEXITCODE -ne 0) { throw "Large ROM host test compilation failed" }
     & $exe $work
     if ($LASTEXITCODE -ne 0) { throw "Large ROM host tests failed" }

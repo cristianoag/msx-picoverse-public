@@ -32,11 +32,11 @@ set(EXPLORER_FLASH_SIZE_BYTES 16777216)
 set(PICO_FLASH_SIZE_BYTES ${EXPLORER_FLASH_SIZE_BYTES})
 
 # Pull in Raspberry Pi Pico SDK (must be before project)
-include(pico_sdk_import.cmake)
+include(cmake/pico_sdk_import.cmake)
 
 # Fetch pico-extras if not available locally
 set(PICO_EXTRAS_FETCH_FROM_GIT ON)
-include(pico_extras_import.cmake)
+include(cmake/pico_extras_import.cmake)
 
 project(explorer C CXX ASM)
 
@@ -45,7 +45,7 @@ pico_sdk_init()
 
 # Set to 1 to enable USB stdio debug output, 0 to disable. If enabled, the pico will appear as a USB CDC device when connected to a host, and printf output will be sent over USB instead of UART. Note that enabling this will prevent the use of the USB host stack, so it is not recommended for normal use.
 # I used to debug some pico crashes during development...
-# The optional audio bus tracer (debug/audio_trace.c) records MSX
+# The optional audio bus tracer (src/debug/audio_trace.c) records MSX
 # I/O writes, PSG register traffic, SCC register writes, YM2413/FM-PAC register
 # traffic and the MSX-MUSIC output level history into per-core ring buffers and
 # reports them over the same CDC link.
@@ -55,55 +55,55 @@ set(EXPLORER_AUDIO_TRACE 0)
 
 # Add executable. Default name is the project name, version 0.1
 set(EXPLORER_SOURCES
-    storage/hw_config.c
-    storage/sunrise_ide.c
-    storage/sunrise_sd.c
-    storage/sunrise_dsk.c
-    memory/c2_emu.c
-    explorer.c 
-    audio/mp3.c
-    audio/emu2212.c
-    audio/emu2149.c
-    audio/sn76489.c
-    audio/emu2413.c
-    audio/emu2151.cpp
-    audio/ymfm/ymfm_opm.cpp
-    audio/emu278b.cpp
-    audio/emuy8950.cpp
-    audio/ymfm/ymfm_opl.cpp
-    audio/ymfm/ymfm_pcm.cpp
-    audio/ymfm/ymfm_adpcm.cpp
-    audio/emu2608.cpp
-    audio/ymfm/ymfm_opn.cpp
-    audio/ymfm/ymfm_ssg.cpp
-    debug/audio_trace.c
-    picoamp/picoamp.c
-    picoamp/mp3_alloc_dispatch.c
-    picoamp/pvaudio/pva_window.c
-    picoamp/pvaudio/pva_engine.c
-    picoamp/pvaudio/pva_decode.c
-    picoamp/pvaudio/pva_net.c
-    picoamp/pvaudio/pva_esp.c
-    picoamp/pvaudio/pva_dir.c
-    picoamp/pvaudio/pva_eq.c
-    picoamp/pvaudio/pva_viz.c
-    picoamp/pvaudio/pva_json.c
-    picoamp/pvaudio/pva_web.c
-    picoamp/pvaudio/pva_sonos.c
-    picoamp/pvaudio/pva_media.c
-    picoamp/pvaudio/pva_cfg.c
-    picoamp/pvaudio/pva_clock.c
-    picoamp/pvaudio/pva_news.c
-    picoamp/pvaudio/pva_news_cat.c
-    picoamp/pvaudio/pva_markets.c
-    picoamp/pvaudio/pva_markets_cat.c
-    picoamp/pvaudio/pva_art.c
-    picoamp/pvaudio/pva_art_defaults.c
-    picoamp/pvaudio/pva_pics.c
-    picoamp/pvaudio/pva_cover.c
-    picoamp/pvaudio/tjpgd/tjpgd.c
-    picoamp/pvaudio/pva_hal_pico.c
-    msx_bus.pio
+    src/storage/hw_config.c
+    src/storage/sunrise_ide.c
+    src/storage/sunrise_sd.c
+    src/storage/sunrise_dsk.c
+    src/mappers/c2_emu.c
+    src/explorer.c 
+    src/mp3/mp3.c
+    src/audio/chips/emu2212.c
+    src/audio/chips/emu2149.c
+    src/audio/chips/sn76489.c
+    src/audio/chips/emu2413.c
+    src/audio/chips/emu2151.cpp
+    src/audio/chips/ymfm/ymfm_opm.cpp
+    src/audio/chips/emu278b.cpp
+    src/audio/chips/emuy8950.cpp
+    src/audio/chips/ymfm/ymfm_opl.cpp
+    src/audio/chips/ymfm/ymfm_pcm.cpp
+    src/audio/chips/ymfm/ymfm_adpcm.cpp
+    src/audio/chips/emu2608.cpp
+    src/audio/chips/ymfm/ymfm_opn.cpp
+    src/audio/chips/ymfm/ymfm_ssg.cpp
+    src/debug/audio_trace.c
+    src/picoamp/picoamp.c
+    src/picoamp/mp3_alloc_dispatch.c
+    src/picoamp/pvaudio/pva_window.c
+    src/picoamp/pvaudio/pva_engine.c
+    src/picoamp/pvaudio/pva_decode.c
+    src/picoamp/pvaudio/pva_net.c
+    src/picoamp/pvaudio/pva_esp.c
+    src/picoamp/pvaudio/pva_dir.c
+    src/picoamp/pvaudio/pva_eq.c
+    src/picoamp/pvaudio/pva_viz.c
+    src/picoamp/pvaudio/pva_json.c
+    src/picoamp/pvaudio/pva_web.c
+    src/picoamp/pvaudio/pva_sonos.c
+    src/picoamp/pvaudio/pva_media.c
+    src/picoamp/pvaudio/pva_cfg.c
+    src/picoamp/pvaudio/pva_clock.c
+    src/picoamp/pvaudio/pva_news.c
+    src/picoamp/pvaudio/pva_news_cat.c
+    src/picoamp/pvaudio/pva_markets.c
+    src/picoamp/pvaudio/pva_markets_cat.c
+    src/picoamp/pvaudio/pva_art.c
+    src/picoamp/pvaudio/pva_art_defaults.c
+    src/picoamp/pvaudio/pva_pics.c
+    src/picoamp/pvaudio/pva_cover.c
+    src/picoamp/pvaudio/tjpgd/tjpgd.c
+    src/picoamp/pvaudio/pva_hal_pico.c
+    src/bus/msx_bus.pio
 )
 
 if (NOT EXPLORER_USB_STDIO_DEBUG)
@@ -112,7 +112,7 @@ endif()
 
 add_executable(explorer ${EXPLORER_SOURCES})
 
-pico_generate_pio_header(explorer ${CMAKE_CURRENT_SOURCE_DIR}/msx_bus.pio)
+pico_generate_pio_header(explorer ${CMAKE_CURRENT_SOURCE_DIR}/src/bus/msx_bus.pio)
 
 # OPL4 / MoonSound profile (22.05 kHz). The YMF278B sources share ymfm_fm.ipp
 # with the YM2151 core, whose behaviour must stay stock: OPL4_OUTPUT_STEP=2
@@ -120,17 +120,17 @@ pico_generate_pio_header(explorer ${CMAKE_CURRENT_SOURCE_DIR}/msx_bus.pio)
 # unchanged, half the work), and the "skip inactive" options only apply here.
 # These units are the hottest path of the profile, so they are built -O3.
 set_source_files_properties(
-    audio/emu278b.cpp
-    audio/ymfm/ymfm_opl.cpp
-    audio/ymfm/ymfm_pcm.cpp
-    audio/ymfm/ymfm_adpcm.cpp
+    src/audio/chips/emu278b.cpp
+    src/audio/chips/ymfm/ymfm_opl.cpp
+    src/audio/chips/ymfm/ymfm_pcm.cpp
+    src/audio/chips/ymfm/ymfm_adpcm.cpp
     PROPERTIES
         COMPILE_DEFINITIONS "OPL4_OUTPUT_STEP=2;OPL4_SKIP_INACTIVE_FM=1;OPL4_SKIP_INACTIVE_PCM=1;OPL4_OUTPUT_GAIN_NUM=96;OPL4_OUTPUT_GAIN_SHIFT=5"
         COMPILE_OPTIONS "-O3;-funroll-loops"
 )
 set_source_files_properties(
-    audio/emu2151.cpp
-    audio/ymfm/ymfm_opm.cpp
+    src/audio/chips/emu2151.cpp
+    src/audio/chips/ymfm/ymfm_opm.cpp
     PROPERTIES COMPILE_DEFINITIONS "OPL4_OUTPUT_STEP=1;OPL4_SKIP_INACTIVE_FM=0;OPL4_SKIP_INACTIVE_PCM=0"
 )
 # MSX-AUDIO (Y8950) profile: native 49716 Hz. The Y8950 lives in ymfm_opl.cpp
@@ -138,7 +138,7 @@ set_source_files_properties(
 # OPL4_OUTPUT_STEP=2: the step is selected per register set (fm_output_step in
 # ymfm_fm.h), and only the OPL4 one is reduced.
 set_source_files_properties(
-    audio/emuy8950.cpp
+    src/audio/chips/emuy8950.cpp
     PROPERTIES COMPILE_OPTIONS "-O3;-funroll-loops"
 )
 # Makoto YM2608 profile: the FM engine runs at half its native rate (step 2: each
@@ -146,9 +146,9 @@ set_source_files_properties(
 # interpolated to 44.1 kHz; released channels are skipped. The OPN core is the
 # other hot path of the profile.
 set_source_files_properties(
-    audio/emu2608.cpp
-    audio/ymfm/ymfm_opn.cpp
-    audio/ymfm/ymfm_ssg.cpp
+    src/audio/chips/emu2608.cpp
+    src/audio/chips/ymfm/ymfm_opn.cpp
+    src/audio/chips/ymfm/ymfm_ssg.cpp
     PROPERTIES
         COMPILE_DEFINITIONS "OPL4_OUTPUT_STEP=2;OPL4_SKIP_INACTIVE_FM=1;OPL4_SKIP_INACTIVE_PCM=0"
         COMPILE_OPTIONS "-O3;-funroll-loops"
@@ -159,7 +159,7 @@ add_subdirectory(lib/picomp3lib/src picomp3lib_build)
 
 set_source_files_properties(${CMAKE_CURRENT_LIST_DIR}/lib/picomp3lib/src/buffers.c PROPERTIES
     COMPILE_DEFINITIONS "MPDEC_ALLOCATOR=pv_mp3_alloc"
-    COMPILE_OPTIONS "-include;${CMAKE_CURRENT_LIST_DIR}/picoamp/mp3_alloc_dispatch.h")
+    COMPILE_OPTIONS "-include;${CMAKE_CURRENT_LIST_DIR}/src/picoamp/mp3_alloc_dispatch.h")
 
 pico_set_program_name(explorer "explorer")
 pico_set_program_version(explorer "${EXPLORER_VERSION}")
@@ -187,7 +187,7 @@ if (NOT EXPLORER_USB_STDIO_DEBUG)
     target_link_libraries(explorer tinyusb_host)
 endif()
 
-# FatFs' buffer allocations must fail with NULL, not panic (see __wrap_ff_memalloc in explorer.c).
+# FatFs' buffer allocations must fail with NULL, not panic (see __wrap_ff_memalloc in src/file_ops/folders_move.inc).
 target_link_options(explorer PRIVATE -Wl,--wrap=ff_memalloc)
 
 target_compile_definitions(explorer PRIVATE
@@ -208,7 +208,8 @@ target_compile_definitions(explorer PRIVATE
 
 # Add the standard include files to the build
 target_include_directories(explorer PRIVATE
-    ${CMAKE_CURRENT_LIST_DIR}
+    ${CMAKE_CURRENT_LIST_DIR}/src
+    ${CMAKE_CURRENT_LIST_DIR}/src/core
 )
 
 pico_add_extra_outputs(explorer)

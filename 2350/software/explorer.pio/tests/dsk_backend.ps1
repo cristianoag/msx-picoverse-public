@@ -4,7 +4,7 @@ $ErrorActionPreference = "Stop"
 # Compiles the production Sunrise .DSK backend against stub Pico/FatFs headers
 # and exercises its Core 1 service loop. Card/bus timing is not simulated.
 $root = Split-Path $PSScriptRoot
-$storage = Join-Path $root "pico\explorer\storage"
+$storage = Join-Path $root "pico\explorer\src\storage"
 
 $work = Join-Path $PSScriptRoot (".dsk-backend-" + [guid]::NewGuid().ToString("N"))
 New-Item -ItemType Directory (Join-Path $work "pico") | Out-Null

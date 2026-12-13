@@ -1,4 +1,4 @@
-// Host tests for the microSD side of R (rename) in pico/explorer/explorer.c:
+// Host tests for the microSD side of R (rename) in pico/explorer/src/file_ops/rename.inc:
 // cleaning the requested name, keeping the mapper tag and extension of the
 // old file, and the .PVC options path that follows the file.
 #include <assert.h>

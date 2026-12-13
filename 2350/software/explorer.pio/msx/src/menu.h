@@ -123,6 +123,9 @@
 // Per-DSK MegaRAM choice (0 = No, 1 = Yes). Load read-back and launch poke;
 // the save channel carries it in query buffer byte 10.
 #define CTRL_MEGARAM 0xBFA8
+// How the selected entry's mapper was found (Pico -> MSX), valid after a load
+// options command: 0 = unknown, 1 = ROM database, 2 = heuristic, 3 = file name.
+#define CTRL_MAPPER_SRC 0xBFA9
 #define MP3_CTRL_BASE      0xBFE0
 #define MP3_CTRL_CMD       (MP3_CTRL_BASE + 0)
 #define MP3_CTRL_STATUS    (MP3_CTRL_BASE + 1)

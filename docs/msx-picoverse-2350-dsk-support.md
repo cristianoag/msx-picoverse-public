@@ -200,7 +200,7 @@ Core 0 is unchanged from the Sunrise microSD mode: the shared `loadrom_sunrise_s
 
 ## 5. Launch sequence
 
-The launch path in `main()` of [explorer.c](../2350/software/explorer.pio/pico/explorer/explorer.c) runs these steps for a DSK record:
+The launch path in `main()` of [main.inc](../2350/software/explorer.pio/pico/explorer/src/core/main.inc) runs these steps for a DSK record:
 
 1. **Record detection.** `is_dsk_record()` is true when the record is not a folder or MP3 and its mapper code is `MAPPER_DSK` (23).
 2. **Profile clamp.** `dsk_audio_mode_supported()` keeps External SCC/SCC+, MSX-MUSIC, YM2151/SFG and Dual PSG and forces every other audio mode and profile to none; WiFi is forced off. The launch is treated like a SYSTEM launch for CPU speed and audio setup, but preserves the per-image frequency override for the cached Nextor INIT.
@@ -374,9 +374,9 @@ Size budget: the menu's `_CODE` segment ends at `0x4050 + 0x7843 = 0xB893`, 109 
 
 | File | Role |
 |---|---|
-| [storage/sunrise_dsk.h](../2350/software/explorer.pio/pico/explorer/storage/sunrise_dsk.h) | Backend API, `sunrise_dsk_extent_t`, `SUNRISE_DSK_MAX_EXTENTS` (16), `SUNRISE_DSK_MAX_DISKS` (32), `SUNRISE_DSK_HEADER_SECTORS` (2) |
-| [storage/sunrise_dsk.c](../2350/software/explorer.pio/pico/explorer/storage/sunrise_dsk.c) | Core 1 task: PSRAM reads, write-through, header writes, IDENTIFY, LBA advance; disk splitting and emulation header builder |
-| [explorer.c](../2350/software/explorer.pio/pico/explorer/explorer.c) | `.DSK` listing, `is_dsk_record()`, `dsk_support_available()`, `dsk_build_write_map()`, `loadrom_sunrise_storage()` / `loadrom_sunrise_dsk()`, `loadrom_sunrise_mapper_storage()` / `loadrom_sunrise_mapper_dsk()`, launch wiring, `.PVC` naming and byte 11 |
+| [storage/sunrise_dsk.h](../2350/software/explorer.pio/pico/explorer/src/storage/sunrise_dsk.h) | Backend API, `sunrise_dsk_extent_t`, `SUNRISE_DSK_MAX_EXTENTS` (16), `SUNRISE_DSK_MAX_DISKS` (32), `SUNRISE_DSK_HEADER_SECTORS` (2) |
+| [storage/sunrise_dsk.c](../2350/software/explorer.pio/pico/explorer/src/storage/sunrise_dsk.c) | Core 1 task: PSRAM reads, write-through, header writes, IDENTIFY, LBA advance; disk splitting and emulation header builder |
+| [src/ (explorer.c units)](../2350/software/explorer.pio/pico/explorer/src) | `.DSK` listing in `browser/`, `is_dsk_record()`, `dsk_support_available()`, `dsk_build_write_map()` (`storage/rom_loader.inc`), `loadrom_sunrise_storage()` / `loadrom_sunrise_dsk()`, `loadrom_sunrise_mapper_storage()` / `loadrom_sunrise_mapper_dsk()` (`mappers/sunrise.inc`), launch wiring (`core/main.inc`), `.PVC` naming and byte 11 |
 | [CMakeLists.txt](../2350/software/explorer.pio/pico/explorer/CMakeLists.txt) | Adds `storage/sunrise_dsk.c` |
 | [tool/src/explorer.c](../2350/software/explorer.pio/tool/src/explorer.c) | Always embeds the hidden Nextor payload |
 | [msx/src/menu.c](../2350/software/explorer.pio/msx/src/menu.c), [msx/src/screen_rom.c](../2350/software/explorer.pio/msx/src/screen_rom.c) | "DSK" label and option rules |
