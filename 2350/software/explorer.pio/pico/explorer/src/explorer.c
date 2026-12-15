@@ -108,6 +108,7 @@
 #include "mp3/core1_control.inc"                    // Core 1 handoff and background work
 #include "storage/rom_loader.inc"                   // Loading ROMs from microSD
 #include "core/hw_utils.inc"                        // GPIO setup and flash record helpers
+#include "core/system_clock.inc"                    // System clock: 210 MHz base, 300 MHz for the OPL4 profile
 #include "memory/psram.inc"                         // External PSRAM bring-up and allocator
 #include "core/boot_patches.inc"                    // Boot stub and INIT patches
 #include "core/rom_source.inc"                      // ROM source preparation

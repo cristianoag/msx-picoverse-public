@@ -446,7 +446,7 @@ static void print_usage(const char *prog_name) {
     size_t i;
     bool first = true;
 
-    printf("Usage: %s [-h] [-s1] [-m1] [-r1] [-s2] [-m2] [-r2] [-c1] [-c2] [-s3] [-4] [-a] [--4mhz] [-w] [-d] [-f] [-scc] [-sccplus] [-o <filename>] [romfile]\n", prog_name);
+    printf("Usage: %s [-h] [-s1] [-m1] [-r1] [-s2] [-m2] [-r2] [-c1] [-c2] [-s3] [-4] [--opl4-volume <percent>] [-a] [--4mhz] [-w] [-d] [-f] [-scc] [-sccplus] [-o <filename>] [romfile]\n", prog_name);
     printf("\n");
     printf("Options:\n");
     printf("  -h, --help         Show this help message\n");
@@ -462,6 +462,8 @@ static void print_usage(const char *prog_name) {
     printf("  -4, --opl4         Build UF2 with the standalone OPL4 / YMF278B / MoonSound cartridge firmware (2MB YRW801-M ROM + 2MB PCM sample RAM)\n");
     printf("      --22khz        (with -4) Build an OPL4 image that renders at 22050 Hz instead of 44100 Hz: halves the CPU cost so\n");
     printf("                     very dense songs play without dropouts, at the cost of a duller high end\n");
+    printf("      --opl4-volume <percent>  (with -4) Scale the OPL4 output level to 10-200%% of the default (100). Lower it if the\n");
+    printf("                     sound is too loud or distorted on some MSX models\n");
     printf("  -a, --msx-audio    Build UF2 with the standalone MSX-AUDIO / Y8950 cartridge firmware (MSX-Audio BIOS + 256KB ADPCM sample RAM)\n");
     printf("      --4mhz         (with -a) Clock the emulated Y8950 at 4 MHz instead of the standard 3.579545 MHz\n");
     printf("  -w, --wifi         Enable ESP-01 WiFi support for Sunrise IDE Nextor modes (-s1/-m1/-s2/-m2/-s3 only)\n");
@@ -656,6 +658,7 @@ int main(int argc, char *argv[])
     bool use_sunrise3_sd = false;
     bool use_opl4 = false;
     bool opl4_22khz = false;
+    uint8_t opl4_volume = 0;
     bool use_msx_audio = false;
     bool msx_audio_4mhz = false;
     bool use_wifi = false;
@@ -690,6 +693,19 @@ int main(int argc, char *argv[])
             use_opl4 = true;
         } else if (strcmp(argv[i], "--22khz") == 0) {
             opl4_22khz = true;
+        } else if (strcmp(argv[i], "--opl4-volume") == 0) {
+            char *end = NULL;
+            long value;
+            if (i + 1 >= argc) {
+                printf("Option --opl4-volume requires a percentage (10-200).\n");
+                return 1;
+            }
+            value = strtol(argv[++i], &end, 10);
+            if (end == argv[i] || *end != '\0' || value < 10 || value > 200) {
+                printf("Option --opl4-volume requires a percentage between 10 and 200.\n");
+                return 1;
+            }
+            opl4_volume = (uint8_t)value;
         } else if ((strcmp(argv[i], "-a") == 0) || (strcmp(argv[i], "--msx-audio") == 0)) {
             use_msx_audio = true;
         } else if (strcmp(argv[i], "--4mhz") == 0) {
@@ -738,6 +754,10 @@ int main(int argc, char *argv[])
 
     if (opl4_22khz && !use_opl4) {
         printf("Option --22khz requires -4/--opl4.\n");
+        return 1;
+    }
+    if (opl4_volume != 0 && !use_opl4) {
+        printf("Option --opl4-volume requires -4/--opl4.\n");
         return 1;
     }
     if (use_opl4 && use_msx_audio) {
@@ -870,17 +890,19 @@ int main(int argc, char *argv[])
         const size_t yrw_size = (size_t)___resources_YRW801_M___Yamaha___1993_rom_len;
 
         // 16-byte config header written between the firmware and the ROM. The
-        // firmware reads it at __flash_binary_end: magic "PVO4" followed by a
-        // reserved flags byte, currently always 0.
+        // firmware reads it at __flash_binary_end: magic "PVO4", a reserved
+        // flags byte (always 0) and the output volume in percent (0 = default).
         uint8_t cfg_header[16];
         memset(cfg_header, 0, sizeof(cfg_header));
         cfg_header[0] = 'P'; cfg_header[1] = 'V'; cfg_header[2] = 'O'; cfg_header[3] = '4';
+        cfg_header[5] = opl4_volume;
         const size_t cfg_size = sizeof(cfg_header);
 
         printf("Mode: OPL4 / YMF278B / MoonSound (dedicated cartridge)\n");
         printf("Firmware Size: %zu bytes\n", fw_size);
         printf("YRW801-M ROM Size: %zu bytes\n", yrw_size);
         printf("OPL4 sample rate: %s\n", opl4_22khz ? "22050 Hz" : "44100 Hz");
+        printf("OPL4 output volume: %u%%\n", opl4_volume ? (unsigned)opl4_volume : 100u);
         printf("UF2 Output: %s\n", output_filename);
 
         FILE *uf2_file = fopen(output_filename, "wb");

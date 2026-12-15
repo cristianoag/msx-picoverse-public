@@ -62,6 +62,7 @@ loadrom.exe [options] [romfile]
 - `-f`, `-fmpac` : Enable MSX-MUSIC / YM2413 emulation on I/O ports `0x7C` (register select) and `0x7D` (data). The Pico captures OPLL writes via PIO1 and streams the generated FM audio to the I2S DAC. The UF2 also embeds the FM-PAC BIOS and exposes it in an expanded FM-PAC subslot so ROMs that use MSX-MUSIC BIOS calls can find it. Only valid with non-SYSTEM external ROM files.
 - `-4`, `--opl4` : Build a dedicated, standalone OPL4 / YMF278B / MoonSound cartridge. This is **not** a ROM loader: the UF2 contains only the OPL4 firmware and the 2 MB YRW801-M wave ROM, turning the cartridge into a MoonSound-compatible sound device (2 MB wave ROM + 2 MB PCM sample RAM) on the standard MoonSound I/O ports. It does not take a ROM file and is mutually exclusive with every other option.
 - `--22khz` : With `-4` / `--opl4`, build an OPL4 image that renders at 22050 Hz instead of 44100 Hz. This roughly halves the synthesis cost so very dense songs play without dropouts, at the cost of a duller high end.
+- `--opl4-volume <percent>` : With `-4` / `--opl4`, scale the OPL4 output level to 10-200% of the default (100%). Lower it (for example `--opl4-volume 50`) if the sound is too loud or distorted on some MSX models, on both the audio jack and the SOUND IN path.
 - `-a`, `--msx-audio` : Build a dedicated, standalone MSX-AUDIO / Yamaha Y8950 cartridge. This is **not** a ROM loader: the UF2 contains only the MSX-AUDIO firmware and the 48 KB MSX-Audio BIOS, turning the cartridge into an MSX-AUDIO card (OPL1 FM + ADPCM, 256 KB ADPCM sample RAM) on ports `0xC0`/`0xC1`. It does not take a ROM file and is mutually exclusive with every other option.
 - `--4mhz` : With `-a` / `--msx-audio`, clock the emulated Y8950 at 4 MHz instead of the standard 3.579545 MHz, raising the output rate from 49716 Hz to 55555 Hz.
 - `-o <filename>`, `--output <filename>` : Override the UF2 output name (default `loadrom.uf2`).
@@ -100,7 +101,7 @@ Implementation notes:
 - Sample RAM is written through the wavetable memory-access registers (`0x02`-`0x06`), so sample uploaders such as SETOPL4 work unchanged.
 - `--22khz` selects a second build of the same firmware that renders at 22050 Hz for extreme-polyphony songs; every FM channel and wave voice is still emulated at full polyphony, with pitch, tempo and envelope timing unchanged.
 
-Because `-4` is standalone, it cannot be combined with any Sunrise/Carnivore2 mode, any other audio flag (`-scc`, `-sccplus`, `-d`, `-f`/`-fmpac`), `-a`/`--msx-audio`, `-w`, or a ROM file. The only other accepted options are `-o` to rename the output and `--22khz`.
+Because `-4` is standalone, it cannot be combined with any Sunrise/Carnivore2 mode, any other audio flag (`-scc`, `-sccplus`, `-d`, `-f`/`-fmpac`), `-a`/`--msx-audio`, `-w`, or a ROM file. The only other accepted options are `-o` to rename the output, `--22khz` and `--opl4-volume`.
 
 Usage:
 
@@ -108,6 +109,7 @@ Usage:
 loadrom.exe -4                          # writes loadrom.uf2
 loadrom.exe -4 -o moonsound.uf2         # custom output name
 loadrom.exe -4 --22khz -o moonsound-22k.uf2
+loadrom.exe -4 --opl4-volume 50 -o moonsound-quiet.uf2   # half the default output level
 ```
 
 Flash the resulting UF2 in BOOTSEL mode, then use any MoonSound software on the MSX — for example MoonTest (detection and RAM test), SETOPL4 (sample upload/playback), and MoonBlaster / MBWAVE (music playback). No microSD, USB drive, or ESP-01 is required for this mode.

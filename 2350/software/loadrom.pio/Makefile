@@ -9,7 +9,7 @@
 ######################################################################
 
 # Shared version (can be overridden on the command line)
-VERSION ?= v2.82
+VERSION ?= v2.83
 
 # Paths
 PICO_DIR := pico/loadrom

@@ -1,5 +1,12 @@
 # Change Log
 
+## PicoVerse 2040 LoadROM v2.69
+
+- MSX-MIDI firmware (`pico/midi`): now follows the MSX Datapack Vol. 3 external cartridge specification. Added the write-only configuration port `0xE2` (`midi.h`: `MIDI_PORT_CONFIG`, `MIDI_CONFIG_EN_DENY` bit 7, `MIDI_CONFIG_E8_LIMITED` bit 0). After power-up the cartridge is denied (`EN=1`) with `E8=1`, so it answers no I/O port and never drives the data bus until software enables it. With `EN=0` it answers `0xE0`/`0xE1` (`E8=1`) or `0xE8`–`0xEF` (`E8=0`) and switches between the two ranges automatically on each `0xE2` write. `midi_main.c` maps every I/O read/write through `midi_map_port()`; denied or out-of-range reads are released with a tri-state token. This avoids bus contention with a built-in MSX-MIDI such as the Panasonic FS-A1GT. Not built or hardware-tested yet. Known limits: no `/RESET` input (a warm reset keeps the last `0xE2` value), no 16 KB `MIDI` signature ROM, and `/WAIT` is still asserted on every I/O read.
+- Docs: updated `docs/msx-picoverse-2040-msx-midi.md` (new "External Cartridge Configuration (Port `0xE2`)" section, port map, compatibility notes, references), the 2040 features list, the public README and the LoadROM tool manual for the new behavior, and credited @spacemoai (on X/Twitter) for the call-out to follow the MSX-MIDI standard.
+- Docs: marked the USB keyboard (`-k`) and USB joystick (`-j`) firmware as **TEST PURPOSES ONLY — USE AT YOUR OWN RISK** (not MSX-spec compliant, may cause bus contention and potentially damage the computer) in `docs/msx-picoverse-2040-keyboard.md`, `docs/msx-picoverse-2040-joystick.md`, the 2040 features list, the public README and the LoadROM tool manual (option list, loading sections and limitations). No firmware change for those two.
+- Bumped the aggregate and PC tool versions to v2.69 (`Makefile`, `tool/Makefile`). Firmware, `tool/src/midi_fw.h` and `tool/dist/loadrom.exe` still need to be rebuilt.
+
 ## PicoVerse 2040 LoadROM v2.68
 
 - Updated the embedded Nextor 3 ROM from 3.0.0 to the official 128 KB `resources/Nextor-3.0.1.SunriseIDE.MasterOnly.ROM` (SunriseIDE-Nextor-driver release `v0.1.9-blueMSX-v0.1.5-Nextor-3.0.1`). Updated the generated header symbol, `-s3`/`-m3` names/help and related manuals; Nextor 2.1.4, loaders and UF2 layouts are unchanged. Project version stays v2.68.

@@ -121,6 +121,10 @@ constexpr int32_t OPL4_CLOCKS_PER_SAMPLE = 768 * OPL4_OUTPUT_STEP;
 #define OPL4_OUTPUT_GAIN_SHIFT 5
 #endif
 
+// Runtime gain numerator. Starts at the build gain and is scaled by the volume
+// percentage the loadrom tool stores in the config header (--opl4-volume).
+static int32_t g_output_gain_num = OPL4_OUTPUT_GAIN_NUM;
+
 // Soft-knee limiter for the gained mix, the same shape the explorer firmware
 // applies to its SCC + PSG sum. The YMF278B can key 24 wave voices and 18 FM
 // channels at once, so a sum that exceeds full scale is normal on dense songs;
@@ -295,14 +299,23 @@ extern "C" void OPL4_Reset(opl4_t *chip, const uint8_t *rom, uint32_t rom_size, 
     }
 }
 
+extern "C" void OPL4_SetVolume(uint32_t percent)
+{
+    if (percent == 0)
+        percent = 100;
+    if (percent > 200)
+        percent = 200;
+    g_output_gain_num = (int32_t)((OPL4_OUTPUT_GAIN_NUM * percent + 50u) / 100u);
+}
+
 extern "C" void OPL4_Clock(opl4_t *chip, int32_t *output)
 {
     ymfm::ymf278b::output_data sample;
     g_ymf278b.generate(&sample, 1);
     g_interface.clock();
 
-    int32_t sum_l = ((sample.data[0] + sample.data[2] + sample.data[4]) * OPL4_OUTPUT_GAIN_NUM) >> OPL4_OUTPUT_GAIN_SHIFT;
-    int32_t sum_r = ((sample.data[1] + sample.data[3] + sample.data[5]) * OPL4_OUTPUT_GAIN_NUM) >> OPL4_OUTPUT_GAIN_SHIFT;
+    int32_t sum_l = ((sample.data[0] + sample.data[2] + sample.data[4]) * g_output_gain_num) >> OPL4_OUTPUT_GAIN_SHIFT;
+    int32_t sum_r = ((sample.data[1] + sample.data[3] + sample.data[5]) * g_output_gain_num) >> OPL4_OUTPUT_GAIN_SHIFT;
 
 #if defined(OPL4_USB_DEBUG) && OPL4_USB_DEBUG
     {

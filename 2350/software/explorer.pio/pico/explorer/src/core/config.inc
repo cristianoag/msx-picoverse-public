@@ -33,31 +33,6 @@
 #define MONITOR_ADDR    (0xBF7F)    // ROM select register just below the menu control window
 #define CACHE_SIZE      (256u * 1024u)     // 256KB cache size for ROM data
 
-// System clock and the QMI timings that follow it. 300 MHz is what the dedicated
-// OPL4 and MSX-AUDIO firmwares run at; flash (QMI M0) and PSRAM (QMI M1) keep the
-// same absolute speed as at 210 MHz by moving their dividers 2 -> 3 (about 100 MHz),
-// with PSRAM RXDELAY, MAX_SELECT and MIN_DESELECT scaled to the faster system clock.
-// Set EXPLORER_SYS_CLOCK_KHZ to 210000 to go back to the old timings. The MSX bus PIO
-// delays (msx_bus.pio) are written for 300 MHz; they must be rescaled with it.
-#ifndef EXPLORER_SYS_CLOCK_KHZ
-#define EXPLORER_SYS_CLOCK_KHZ 300000u
-#endif
-#if EXPLORER_SYS_CLOCK_KHZ == 300000u
-#define EXPLORER_QMI_M0_TIMING        0x40000203u
-#define EXPLORER_PSRAM_CLKDIV         3u
-#define EXPLORER_PSRAM_RXDELAY        3u
-#define EXPLORER_PSRAM_MAX_SELECT     37u
-#define EXPLORER_PSRAM_MIN_DESELECT   7u
-#elif EXPLORER_SYS_CLOCK_KHZ == 210000u
-#define EXPLORER_QMI_M0_TIMING        0x40000202u
-#define EXPLORER_PSRAM_CLKDIV         2u
-#define EXPLORER_PSRAM_RXDELAY        2u
-#define EXPLORER_PSRAM_MAX_SELECT     26u
-#define EXPLORER_PSRAM_MIN_DESELECT   5u
-#else
-#error "EXPLORER_SYS_CLOCK_KHZ must be 210000 or 300000 (QMI and PIO timings are tuned for those)"
-#endif
-
 #define SOURCE_SD_FLAG  0x80 // Flag in the mapper byte indicating the ROM is on SD
 #define FOLDER_FLAG     0x40 // Flag in the mapper byte indicating the record is a folder
 #define MP3_FLAG        0x20 // Flag in the mapper byte indicating the record is an MP3 file

@@ -128,7 +128,8 @@
 
 // The loadrom tool writes this 16-byte config header between the firmware and
 // the appended YRW801-M ROM; the firmware reads it at __flash_binary_end and
-// skips past it. Byte 4 is a reserved flags byte (currently always 0).
+// skips past it. Byte 4 is a reserved flags byte (currently always 0); byte 5
+// is the output volume in percent of the built-in gain (0 = 100%).
 #define OPL4_CFG_HEADER_SIZE       16u
 #define OPL4_CFG_MAGIC0            'P'
 #define OPL4_CFG_MAGIC1            'V'
@@ -1238,6 +1239,8 @@ static void opl4_load_config(void)
         appended[2] == OPL4_CFG_MAGIC2 && appended[3] == OPL4_CFG_MAGIC3)
     {
         yrw801_flash = appended + OPL4_CFG_HEADER_SIZE;
+        // Byte 5: output volume in percent of the built-in gain (0 = default).
+        OPL4_SetVolume(appended[5]);
     }
     else
     {

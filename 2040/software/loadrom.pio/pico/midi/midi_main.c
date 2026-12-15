@@ -10,12 +10,19 @@
 // forwards the data to a USB MIDI device (e.g., Roland SoundCanvas)
 // connected to the Pico's USB port via a USB-MIDI cable.
 //
-// Emulates the MSX-MIDI interface as found in the Panasonic FS-A1GT
-// turbo R and the ESEMSX3 FPGA implementation:
+// Follows the MSX-MIDI external cartridge specification (MSX Datapack
+// Vol. 3). Configuration port 0xE2 (write only, always accepted):
+//   bit 7 EN — 1 = interface denied (reset value), 0 = allowed
+//   bit 0 E8 — 1 = 8251 at 0xE0/0xE1 only (reset value),
+//              0 = full 0xE8-0xEF range, compatible with built-in MSX-MIDI
+// After reset the cartridge is denied and never drives the data bus, so it
+// stays silent on computers that have a built-in MSX-MIDI (e.g. FS-A1GT).
+// When allowed with E8=0 it answers:
 //   0xE8 (R/W) — 8251 data register: MIDI TX and RX
 //   0xE9 (R/W) — 8251 status (read) / command-mode (write)
 //   0xEA-0xEB  — Timer interrupt acknowledge (stub)
 //   0xEC-0xEF  — 8253 timer counters and control (stub)
+// With E8=1 only 0xE0 (data) and 0xE1 (status/command) are answered.
 //
 // Architecture:
 //   Core 0: PIO1 IRQ handler services MSX I/O bus requests.
@@ -90,6 +97,30 @@ static volatile bool midi_tx_enabled;
 static volatile bool midi_rx_enabled;
 
 // -----------------------------------------------------------------------
+// External cartridge configuration (port 0xE2)
+// -----------------------------------------------------------------------
+// Reset state per the MSX-MIDI specification: EN=1 (denied) and E8=1
+// (limited to 0xE0/0xE1). While denied the cartridge never drives the data
+// bus, so it can coexist with a built-in MSX-MIDI.
+static volatile bool midi_enabled;
+static volatile bool midi_limited;
+
+// -----------------------------------------------------------------------
+// Map an I/O port to the 0xE8-0xEF register it addresses, or 0 when the
+// cartridge must ignore the port (denied, not in the active range, or the
+// write-only configuration port).
+// -----------------------------------------------------------------------
+static inline uint8_t __not_in_flash_func(midi_map_port)(uint8_t port) {
+    if (!midi_enabled) return 0;
+    if (midi_limited) {
+        if (port == MIDI_PORT_LIMITED_DATA)   return MIDI_PORT_DATA;
+        if (port == MIDI_PORT_LIMITED_STATUS) return MIDI_PORT_STATUS;
+        return 0;
+    }
+    return (port >= MIDI_PORT_DATA && port <= MIDI_PORT_TIMERCTRL) ? port : 0;
+}
+
+// -----------------------------------------------------------------------
 // PIO1 context
 // -----------------------------------------------------------------------
 #define IO_PIO      pio1
@@ -115,7 +146,14 @@ static void __not_in_flash_func(midi_pio1_irq_handler)(void) {
         uint8_t port = (uint8_t)(sample & 0xFFu);
         uint8_t data = (uint8_t)((sample >> 16) & 0xFFu);
 
-        switch (port) {
+        if (port == MIDI_PORT_CONFIG) {
+            // Cartridge configuration: EN (bit 7) and E8 (bit 0)
+            midi_enabled = (data & MIDI_CONFIG_EN_DENY) == 0;
+            midi_limited = (data & MIDI_CONFIG_E8_LIMITED) != 0;
+            continue;
+        }
+
+        switch (midi_map_port(port)) {
             case MIDI_PORT_DATA:
                 // 8251 TX data — queue byte for USB MIDI transmission
                 if (midi_tx_enabled) {
@@ -157,7 +195,7 @@ static void __not_in_flash_func(midi_pio1_irq_handler)(void) {
         uint16_t addr = (uint16_t)pio_sm_get(IO_PIO, IO_SM_READ);
         uint8_t port = (uint8_t)(addr & 0xFFu);
 
-        switch (port) {
+        switch (midi_map_port(port)) {
             case MIDI_PORT_DATA: {
                 // 8251 RX data — return received MIDI byte or 0xFF
                 uint8_t rx_byte;
@@ -203,7 +241,8 @@ static void __not_in_flash_func(midi_pio1_irq_handler)(void) {
                 break;
 
             default:
-                // Not our port — release with tri-state
+                // Not our port, or the cartridge is denied — release with
+                // tri-state so a built-in MSX-MIDI is never contended
                 pio_sm_put(IO_PIO, IO_SM_READ, build_token(false, 0xFFu));
                 break;
         }
@@ -337,6 +376,8 @@ int main(void) {
     tx_ring_tail = 0;
     midi_tx_enabled = false;
     midi_rx_enabled = false;
+    midi_enabled = false;   // EN=1: denied until software writes port 0xE2
+    midi_limited = true;    // E8=1: 0xE0/0xE1 only
 
     setup_gpio();
     io_bus_init();

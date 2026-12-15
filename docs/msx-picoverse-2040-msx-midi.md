@@ -6,11 +6,16 @@ This document describes the standalone MSX-MIDI firmware for the PicoVerse 2040 
 
 ## Overview
 
-The MSX-MIDI interface is based on the Intel 8251 USART and Intel 8253 Programmable Interval Timer, as found in the Panasonic FS-A1GT turbo R and the ESEMSX3 FPGA implementation. The PicoVerse firmware emulates these chips on I/O ports `0xE8`–`0xEF` and bridges the serial MIDI data stream to the USB MIDI cable acting as a USB host.
+The MSX-MIDI interface is based on the Intel 8251 USART and Intel 8253 Programmable Interval Timer, as described in the MSX Datapack Vol. 3 (see the [MSX Assembly Page translation](https://map.grauw.nl/resources/midi/msx-midi.php)). The PicoVerse firmware follows the **external cartridge** variant of that specification: it emulates these chips on I/O ports `0xE8`–`0xEF` (or `0xE0`–`0xE1`) **only after software enables it through the configuration port `0xE2`**, and bridges the serial MIDI data stream to the USB MIDI cable acting as a USB host.
+
+> **Standard compliance and built-in MSX-MIDI**: after power-up the cartridge is *denied* (`EN=1`) and never drives the data bus, exactly like a real MSX-MIDI cartridge. It only answers I/O ports after software writes `EN=0` to port `0xE2`. This keeps it from fighting a built-in MSX-MIDI (for example in the Panasonic FS-A1GT) that already answers `0xE8`–`0xEF`. See [External Cartridge Configuration (Port `0xE2`)](#external-cartridge-configuration-port-0xe2).
+>
+> **Thanks to @spacemoai (on X/Twitter)** for calling out that the firmware should follow the MSX-MIDI standard. This is what led to the `0xE2` configuration port and the automatic switching between the `0xE0`/`0xE1` and `0xE8`–`0xEF` port ranges.
 
 ### How It Works
 
-1. MSX software writes MIDI bytes to port `0xE8` (8251 data register).
+1. MSX software enables the cartridge by writing to configuration port `0xE2` (see below). Until then the cartridge is silent.
+2. MSX software writes MIDI bytes to the 8251 data register (port `0xE8`, or `0xE0` when `E8=1`).
 2. The PicoVerse PIO hardware intercepts the I/O write cycle and places the byte into a ring buffer.
 3. Core 1 of the RP2040 drains the ring buffer, parses the raw MIDI byte stream into USB-MIDI Event Packets, and sends them to the USB MIDI cable device over a bulk OUT endpoint.
 4. In the reverse direction, MIDI data received from the USB device is decoded from USB-MIDI Event Packets, placed in an RX ring buffer, and made available when the MSX reads port `0xE8`.
@@ -28,9 +33,42 @@ The MSX-MIDI interface is based on the Intel 8251 USART and Intel 8253 Programma
 
 ---
 
+## External Cartridge Configuration (Port `0xE2`)
+
+The firmware implements the external MSX-MIDI cartridge configuration register defined in the MSX Datapack Vol. 3. Port `0xE2` is **write-only** and is always accepted, even while the cartridge is denied. Reads of `0xE2` are never driven.
+
+| Bit | Name | Meaning |
+| --- | --- | --- |
+| 7 | EN | `1` = interface denied (reset value), `0` = interface allowed |
+| 0 | E8 | `1` = 8251 at `0xE0`/`0xE1` only (reset value), `0` = full `0xE8`–`0xEF` range, compatible with the built-in MSX-MIDI |
+
+Bits 6–1 are ignored.
+
+| EN | E8 | Ports answered by the cartridge |
+| --- | --- | --- |
+| 1 | x | None. The cartridge never drives the data bus (only `0xE2` writes are accepted). |
+| 0 | 1 | `0xE0` (8251 data) and `0xE1` (8251 status/command). `0xE8`–`0xEF` are ignored. |
+| 0 | 0 | `0xE8`–`0xEF` as described in the port map below. `0xE0`/`0xE1` are ignored. |
+
+Typical enable sequence for software using the `0xE8` range:
+
+```
+LD   A,00H          ; EN=0 (allow), E8=0 (0E8H-0EFH range)
+OUT  (0E2H),A
+```
+
+Notes:
+
+- **Reset behaviour**: after power-up the cartridge is denied with `E8=1`. The cartridge has no connection to the MSX `/RESET` line, so a warm reset keeps the last configuration until software writes `0xE2` again.
+- **Software must write `0xE2`**: software that assumes the MSX-MIDI is built in and talks to `0xE8`/`0xE9` without first enabling an external cartridge no longer reaches the cartridge, which is the standard behaviour for an external interface.
+- **No cartridge ROM**: the firmware does not provide the 16 KB MSX-MIDI ROM (the `MIDI` signature at `0x401C` that the specification uses to detect external cartridges). Software that locates the interface only by scanning slots for that signature will not find it.
+- `/WAIT` is still asserted for I/O reads of every port (the response is then tri-stated), which can add wait states to unrelated I/O reads.
+
+---
+
 ## MSX-MIDI I/O Port Map
 
-The firmware intercepts all eight I/O ports of the MSX-MIDI interface:
+When allowed with `E8=0`, the firmware intercepts all eight I/O ports of the MSX-MIDI interface (with `E8=1`, only the 8251 data and status registers are answered, at `0xE0` and `0xE1` instead of `0xE8` and `0xE9`):
 
 | Port | Read | Write | Chip | Description |
 | --- | --- | --- | --- | --- |
@@ -336,7 +374,7 @@ The `-i` (or `--midi`) option embeds the pre-built MIDI firmware binary into a U
 
 ### MSX Software
 
-The firmware is compatible with any MSX software that uses the standard MSX-MIDI I/O ports (`0xE8`–`0xE9`). This includes:
+The firmware is compatible with any MSX software that uses an external MSX-MIDI cartridge as described by the MSX Datapack, i.e. software that enables it through port `0xE2` and then uses the 8251 at `0xE8`–`0xE9` or `0xE0`–`0xE1`. This includes:
 
 - **MIDRY** — Standard MIDI File player for MSX-DOS. Tested successfully with the PicoVerse MIDI firmware. Use the `/I5` option to select the MSX-MIDI interface: `MIDRY /I5 filename.MID`. Without `/I5`, MIDRY defaults to a different MIDI output method that does not use the 8251 USART ports.
 - **SZMMP** - MIDI player for MSX-DOS. Tested successfully with the PicoVerse MIDI firmware. Use the `/U0` option to force select the MSX-MIDI interface: `SZMMP filename.MID /U0`. Without the /U0 option, SZMMP auto-detects the MSX-MIDI interface as well.
@@ -347,7 +385,7 @@ Software must follow the standard polling protocol: check TxRDY before writing a
 
 The firmware works with real MSX hardware (MSX1, MSX2, MSX2+, turbo R) where the I/O bus is directly accessible from the cartridge slot. 
 
-> **FPGA Compatibility**: The MIDI firmware intercepts I/O ports `0xE8`–`0xEF`. If an FPGA-based MSX system already implements MSX-MIDI internally, there will be bus contention. Test with your specific FPGA implementation.
+> **Built-in MSX-MIDI and FPGA Compatibility**: the cartridge is denied after power-up and does not drive the data bus until software enables it through port `0xE2`, so it can stay in the slot of a computer with a built-in MSX-MIDI (such as the Panasonic FS-A1GT) without contention. **Do not enable it** (write `EN=0` to `0xE2`) on a machine whose own MSX-MIDI answers the same ports: with `E8=0`, both would then drive `0xE8`–`0xEF`. Correct MSX-MIDI software detects the built-in interface and does not enable an external one. On FPGA-based systems that implement MSX-MIDI internally, test with your specific implementation.
 
 ### USB MIDI Devices
 
@@ -366,12 +404,12 @@ All MIDI firmware source files are located in `2040/software/loadrom.pio/pico/mi
 
 | File | Description |
 | --- | --- |
-| `midi.h` | Pin definitions, MSX-MIDI port addresses, 8251 status register bit masks, ring buffer sizes |
+| `midi.h` | Pin definitions, MSX-MIDI port addresses (including the `0xE2` configuration register bits), 8251 status register bit masks, ring buffer sizes |
 | `tusb_config.h` | TinyUSB configuration for USB host mode |
 | `msx_midi.pio` | PIO assembly programs for I/O read (with `/WAIT` side-set) and I/O write capture |
 | `usb_midi_host.h` | Public API for the USB MIDI host driver |
 | `usb_midi_host.c` | Complete USB MIDI host driver: TinyUSB app-level driver registration, descriptor parsing, bulk endpoint management, MIDI stream parser/encoder, USB-MIDI event packet decoder, RX ring buffer |
-| `midi_main.c` | Main firmware: TX ring buffer, 8251 USART emulation logic, PIO1 IRQ handler, GPIO/PIO initialization, Core 1 USB task loop |
+| `midi_main.c` | Main firmware: TX ring buffer, `0xE2` configuration (EN/E8) and port mapping, 8251 USART emulation logic, PIO1 IRQ handler, GPIO/PIO initialization, Core 1 USB task loop |
 | `CMakeLists.txt` | CMake build configuration |
 | `pico_sdk_import.cmake` | Pico SDK CMake integration |
 
@@ -379,7 +417,8 @@ All MIDI firmware source files are located in `2040/software/loadrom.pio/pico/mi
 
 ## References
 
-- [MSX-MIDI specification](https://www.msx.org/wiki/MSX-MIDI) — I/O port map and 8251/8253 register details
+- [MSX-MIDI specification (MSX Datapack Vol. 3, MSX Assembly Page)](https://map.grauw.nl/resources/midi/msx-midi.php) — External cartridge configuration port `0xE2`, I/O port map and 8251/8253 register details
+- [MSX-MIDI on MSX Wiki](https://www.msx.org/wiki/MSX-MIDI) — I/O port map and 8251/8253 register details
 - [Intel 8251 USART datasheet](https://www.righto.com/2023/01/the-8251-uart-chip-designs-for.html) — Command/mode/status register definitions
 - [USB MIDI specification (USB.org)](https://www.usb.org/sites/default/files/midi10.pdf) — USB-MIDI Event Packet format, CIN codes
 - [ESEMSX3 midi.vhd](https://github.com/msx-association/ocm-pld-dev) — FPGA reference implementation (TX-only)
@@ -388,4 +427,4 @@ All MIDI firmware source files are located in `2040/software/loadrom.pio/pico/mi
 ---
 
 Author: Cristiano Goncalves
-Last updated: 03/07/2026
+Last updated: 15/12/2026

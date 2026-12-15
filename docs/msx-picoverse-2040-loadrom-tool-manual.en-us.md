@@ -12,6 +12,8 @@ The `-s3` and `-m3` options are the same as `-s` and `-m`, but embed Konamiman's
 
 The standalone firmware options `-k`, `-i`, `-p`, and `-j` generate dedicated USB keyboard, MSX-MIDI, MIDI-PAC PSG-to-MIDI converter, and USB joystick cartridges without embedding a ROM payload.
 
+> **⚠️ The `-k` (keyboard) and `-j` (joystick) firmware images are for TEST PURPOSES ONLY. They do NOT follow the MSX specification, may cause bus contention and can potentially damage your computer. Use them at your own risk.**
+
 ### LoadRom option matrix
 
 | Option | Nextor ROM | Extra mapper RAM | Intended use |
@@ -20,10 +22,10 @@ The standalone firmware options `-k`, `-i`, `-p`, and `-j` generate dedicated US
 | `-m` | Sunrise IDE Nextor 2.1.4 | Yes, 192KB | Nextor workflows that need mapper-capable behavior |
 | `-s3` | Sunrise IDE Nextor 3.0.1 | No | Nextor 3 USB mass-storage mode |
 | `-m3` | Sunrise IDE Nextor 3.0.1 | Yes, 192KB | Nextor 3 with mapper-capable behavior |
-| `-k` | — | — | Standalone USB keyboard cartridge mode |
-| `-i` | — | — | Standalone MSX-MIDI cartridge mode (USB MIDI interface) |
+| `-k` | — | — | ⚠️ **TEST PURPOSES ONLY** — Standalone USB keyboard cartridge mode (not MSX-spec compliant, may cause bus contention) |
+| `-i` | — | — | Standalone MSX-MIDI cartridge mode (USB MIDI interface, enabled through port `0xE2`) |
 | `-p` | — | — | Standalone MIDI-PAC cartridge mode (passive PSG-to-MIDI converter) |
-| `-j` | — | — | Standalone USB joystick cartridge mode (USB gamepad to MSX joystick via PSG) |
+| `-j` | — | — | ⚠️ **TEST PURPOSES ONLY** — Standalone USB joystick cartridge mode (not MSX-spec compliant, may cause bus contention) |
 ## Overview
 
 1. **Input**: one `.ROM` file (case-insensitive extension) supplied via the command line.
@@ -56,10 +58,10 @@ loadrom.exe [options] [romfile]
 - `-s3`, `--sunrise3` : Same as `-s`, but embeds the released Nextor 3.0.1 Sunrise IDE kernel. No ROM file argument is needed with this option.
 - `-m3`, `--mapper3` : Same as `-m` (192KB memory mapper), but embeds the released Nextor 3.0.1 Sunrise IDE kernel. No ROM file argument is needed with this option.
 - `-s`, `-m`, `-s3`, and `-m3` are mutually exclusive; use only one Nextor mode per UF2.
-- `-k`, `--keyboard` : Build a UF2 with the standalone USB keyboard firmware. The cartridge becomes a dedicated USB-to-MSX keyboard interface. This option is standalone and cannot be combined with `-s`, `-m`, `-s3`, `-m3`, `-i`, `-p`, `-j`, or a ROM file.
-- `-i`, `--midi` : Build a UF2 with the standalone MSX-MIDI firmware. The cartridge becomes a dedicated MSX-MIDI interface that bridges MSX-MIDI I/O ports (`0xE8`–`0xE9`) to a USB MIDI device connected to the USB-C port. This option is standalone and cannot be combined with `-s`, `-m`, `-s3`, `-m3`, `-k`, `-p`, `-j`, or a ROM file.
+- `-k`, `--keyboard` : **⚠️ TEST PURPOSES ONLY — USE AT YOUR OWN RISK. Does NOT follow the MSX specification; may cause bus contention that can potentially damage your computer.** Build a UF2 with the standalone USB keyboard firmware. The cartridge becomes a dedicated USB-to-MSX keyboard interface. This option is standalone and cannot be combined with `-s`, `-m`, `-s3`, `-m3`, `-i`, `-p`, `-j`, or a ROM file.
+- `-i`, `--midi` : Build a UF2 with the standalone MSX-MIDI firmware. The cartridge becomes a dedicated external MSX-MIDI interface that bridges the MSX-MIDI I/O ports (`0xE8`–`0xE9`, or `0xE0`–`0xE1`) to a USB MIDI device connected to the USB-C port. Following the MSX-MIDI specification, it stays silent until software enables it through configuration port `0xE2`. This option is standalone and cannot be combined with `-s`, `-m`, `-s3`, `-m3`, `-k`, `-p`, `-j`, or a ROM file.
 - `-p`, `--midipac` : Build a UF2 with the standalone MIDI-PAC firmware. The cartridge becomes a passive PSG-to-MIDI converter that listens to AY-3-8910 / YM2149 PSG writes on ports `0xA0`–`0xA1` and forwards a musical MIDI interpretation to a USB MIDI device connected to the USB-C port. This option is standalone and cannot be combined with `-s`, `-m`, `-s3`, `-m3`, `-k`, `-i`, `-j`, or a ROM file.
-- `-j`, `--joystick` : Build a UF2 with the standalone USB joystick firmware. The cartridge becomes a dedicated USB-to-MSX joystick adapter that intercepts PSG I/O ports (`0xA0`–`0xA2`) and overlays USB gamepad input onto the joystick bits of PSG register 14 using open-drain bus driving. Supports generic USB HID gamepads, Xbox 360 / XInput controllers, and Xbox One / Series X|S controllers, with up to 2 gamepads mapped to MSX joystick ports 1 and 2. This option is standalone and cannot be combined with `-s`, `-m`, `-s3`, `-m3`, `-k`, `-i`, `-p`, or a ROM file.
+- `-j`, `--joystick` : **⚠️ TEST PURPOSES ONLY — USE AT YOUR OWN RISK. Does NOT follow the MSX specification; may cause bus contention that can potentially damage your computer.** Build a UF2 with the standalone USB joystick firmware. The cartridge becomes a dedicated USB-to-MSX joystick adapter that intercepts PSG I/O ports (`0xA0`–`0xA2`) and overlays USB gamepad input onto the joystick bits of PSG register 14 using open-drain bus driving. Supports generic USB HID gamepads, Xbox 360 / XInput controllers, and Xbox One / Series X|S controllers, with up to 2 gamepads mapped to MSX joystick ports 1 and 2. This option is standalone and cannot be combined with `-s`, `-m`, `-s3`, `-m3`, `-k`, `-i`, `-p`, or a ROM file.
 - `-o <filename>`, `--output <filename>` : Override the UF2 output name (default `loadrom.uf2`).
 - Positional argument: the path to the MSX ROM you wish to embed (not used with `-s`, `-m`, `-s3`, `-m3`, `-k`, `-i`, `-p`, or `-j`).
 
@@ -149,6 +151,9 @@ These options embed the released Nextor 3.0.1 Sunrise IDE kernel on the same Sun
 
 ### Loading USB Keyboard Firmware
 
+> # ⚠️ TEST PURPOSES ONLY — USE AT YOUR OWN RISK ⚠️
+> **The USB keyboard firmware does NOT follow the MSX specification.** It drives the slot data bus for the keyboard ports (`0xA9`) on top of the computer's own PPI, which may cause **bus contention** and can **POTENTIALLY DAMAGE YOUR COMPUTER and/or the cartridge**. Never use it on computers with an integrated PPI/MSX-ENGINE (e.g. Panasonic FS-A1FX, FS-A1ST, FS-A1GT) or on FPGA-based MSX systems. You use it entirely at your own risk; no warranty is given and the author accepts no responsibility for damage. If you are not sure, do not use it.
+
 1. Place `loadrom.exe` in a working directory.
 2. Open a Command Prompt or PowerShell window in that directory.
 3. Run `loadrom.exe` with the `-k` option:
@@ -173,10 +178,12 @@ These options embed the released Nextor 3.0.1 Sunrise IDE kernel on the same Sun
 4. Put the Pico in BOOTSEL mode (hold BOOTSEL, plug USB) to mount the `RPI-RP2` drive.
 5. Copy the generated UF2 file to the drive. The Pico reboots once flashing completes.
 6. Connect a USB-MIDI cable to the cartridge's USB-C port (use a USB-C OTG adapter if needed), and connect the cable's MIDI OUT to your MIDI device (e.g., Roland SoundCanvas).
-7. Insert the PicoVerse cartridge into the MSX and power on. The cartridge now emulates the standard MSX-MIDI interface on ports `0xE8`–`0xEF`.
+7. Insert the PicoVerse cartridge into the MSX and power on. The cartridge acts as an external MSX-MIDI interface. It stays silent after power-up and only answers I/O ports after software enables it by writing configuration port `0xE2` (`EN=0`): `0xE8`–`0xEF` when `E8=0`, or `0xE0`–`0xE1` when `E8=1`.
 8. Run MIDI software from MSX-DOS. For MIDRY, use the `/I5` option: `MIDRY /I5 filename.MID`.
 
 > **Note**: The `-i` option is standalone — the USB port is dedicated to the MIDI cable. You need a separate way to boot MSX-DOS (e.g., another cartridge with Nextor, or the MSX's built-in disk drive).
+
+> **Note**: Because the cartridge follows the MSX-MIDI external cartridge specification, it does not drive the data bus until software enables it through port `0xE2`, so it can stay in the slot of a computer with a built-in MSX-MIDI (e.g. Panasonic FS-A1GT). Do not enable it on such a computer. See [MSX PicoVerse 2040 MSX-MIDI](/docs/msx-picoverse-2040-msx-midi.md#external-cartridge-configuration-port-0xe2). Thanks to @spacemoai (on X/Twitter) for calling out that the firmware should follow the MSX-MIDI standard.
 
 ### Loading MIDI-PAC Firmware
 
@@ -197,6 +204,9 @@ See [MSX PicoVerse 2040 MIDI-PAC](/docs/msx-picoverse-2040-midipac.md) for in-de
 > **Note**: The `-p` option is standalone. MIDI-PAC does not provide ROM loading, mass storage, or MSX-MIDI ports; it is a dedicated PSG-to-MIDI conversion firmware. Requires a USB MIDI cable and a device capable of General MIDI playback for best results.
 
 ### Loading USB Joystick Firmware
+
+> # ⚠️ TEST PURPOSES ONLY — USE AT YOUR OWN RISK ⚠️
+> **The USB joystick firmware does NOT follow the MSX specification.** It answers PSG register 14 reads (`0xA2`) while the computer's own PSG is also driving the slot data bus, and it pulls data lines low against the PSG. This may cause **bus contention** and can **POTENTIALLY DAMAGE YOUR COMPUTER and/or the cartridge**; the open-drain technique reduces the stress but does not remove it. Never use it on computers with an integrated PSG/MSX-ENGINE (e.g. Panasonic FS-A1FX, FS-A1ST, FS-A1GT) or on FPGA-based MSX systems. You use it entirely at your own risk; no warranty is given and the author accepts no responsibility for damage. If you are not sure, do not use it.
 
 1. Place `loadrom.exe` in a working directory.
 2. Open a Command Prompt or PowerShell window in that directory.
@@ -233,9 +243,9 @@ See [MSX PicoVerse 2040 USB Joystick](/docs/msx-picoverse-2040-joystick.md) for 
 - `-s3` and `-m3` embed released Nextor 3.0.1; booting it on PicoVerse hardware has not yet been validated.
 - Linux/macOS binaries are not yet provided; use Wine or build from source with GCC.
 - The tool does not verify ROM integrity beyond size checks and simple header heuristics.
-- The keyboard firmware (`-k`) does not work with FPGA-based MSX implementations or MSX computers whose PPI is integrated into a custom chip (e.g. Panasonic models with the T9769 MSX-ENGINE). The internal PPI unconditionally drives keyboard port data onto the cartridge slot bus, which conflicts with the PicoVerse's bus response. See [USB Keyboard — FPGA Incompatibility Details](/docs/msx-picoverse-2040-keyboard.md#fpga-incompatibility-details) for the full analysis.
+- ⚠️ The keyboard firmware (`-k`) is for **TEST PURPOSES ONLY** and does not follow the MSX specification; it may cause bus contention and can potentially damage your computer. It does not work with FPGA-based MSX implementations or MSX computers whose PPI is integrated into a custom chip (e.g. Panasonic models with the T9769 MSX-ENGINE). The internal PPI unconditionally drives keyboard port data onto the cartridge slot bus, which conflicts with the PicoVerse's bus response. See [USB Keyboard — FPGA Incompatibility Details](/docs/msx-picoverse-2040-keyboard.md#fpga-incompatibility-details) for the full analysis.
 - The MIDI-PAC firmware (`-p`) depends on the target software using the standard PSG ports and on the connected MIDI device producing a musically useful result from the converted stream; it is a converter, not a literal PSG synthesizer.
-- The joystick firmware (`-j`) does not work with FPGA-based MSX implementations or MSX computers whose PSG is integrated into a custom chip (e.g. Panasonic models with the T9769 MSX-ENGINE). The integrated PSG's output drivers conflict with the PicoVerse's open-drain bus driving on the data bus during register 14 reads, causing unreliable joystick data. It requires original MSX hardware with a discrete AY-3-8910 or YM2149 PSG.
+- ⚠️ The joystick firmware (`-j`) is for **TEST PURPOSES ONLY** and does not follow the MSX specification; it may cause bus contention and can potentially damage your computer. It does not work with FPGA-based MSX implementations or MSX computers whose PSG is integrated into a custom chip (e.g. Panasonic models with the T9769 MSX-ENGINE). The integrated PSG's output drivers conflict with the PicoVerse's open-drain bus driving on the data bus during register 14 reads, causing unreliable joystick data. It requires original MSX hardware with a discrete AY-3-8910 or YM2149 PSG.
 - The joystick firmware (`-j`) does not read the physical DE-9 joystick ports directly. If a real joystick is also connected, both inputs work simultaneously (active-low AND on the bus). Not all USB gamepads are recognised — the firmware supports standard USB HID gamepads, Xbox 360 / XInput controllers, and Xbox One / Series X|S (GIP) controllers. Proprietary protocols (e.g. PlayStation DualSense via Bluetooth) may not work.
 
 ## Tested MSX models

@@ -67,16 +67,9 @@ static bool __no_inline_not_in_flash_func(psram_init)(void)
 
     qmi_hw->direct_csr &= ~(QMI_DIRECT_CSR_ASSERT_CS1N_BITS | QMI_DIRECT_CSR_EN_BITS);
 
-    // PSRAM QMI timing for the system clock (see EXPLORER_SYS_CLOCK_KHZ). The
-    // 64 x CLKDIV-cycle select window must stay under the APS6404 8 us tCEM.
-    qmi_hw->m[1].timing =
-        (QMI_M0_TIMING_PAGEBREAK_VALUE_1024 << QMI_M0_TIMING_PAGEBREAK_LSB) |
-        (1u << QMI_M0_TIMING_SELECT_HOLD_LSB) |
-        (1u << QMI_M0_TIMING_COOLDOWN_LSB) |
-        (EXPLORER_PSRAM_RXDELAY << QMI_M0_TIMING_RXDELAY_LSB) |
-        (EXPLORER_PSRAM_MAX_SELECT << QMI_M0_TIMING_MAX_SELECT_LSB) |
-        (EXPLORER_PSRAM_MIN_DESELECT << QMI_M0_TIMING_MIN_DESELECT_LSB) |
-        (EXPLORER_PSRAM_CLKDIV << QMI_M0_TIMING_CLKDIV_LSB);
+    // PSRAM QMI timing for the current system clock (see core/system_clock.inc).
+    qmi_hw->m[1].timing = psram_qmi_timing(explorer_clock_fast);
+    psram_qmi_configured = true;
     qmi_hw->m[1].rfmt =
         (QMI_M0_RFMT_PREFIX_WIDTH_VALUE_Q << QMI_M0_RFMT_PREFIX_WIDTH_LSB) |
         (QMI_M0_RFMT_ADDR_WIDTH_VALUE_Q << QMI_M0_RFMT_ADDR_WIDTH_LSB) |

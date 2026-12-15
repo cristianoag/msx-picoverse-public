@@ -2,6 +2,18 @@
 
 This document describes the standalone USB keyboard firmware for the PicoVerse 2040 cartridge. The firmware turns the cartridge into a dedicated USB-to-MSX keyboard interface: plug a standard USB keyboard into the cartridge's USB-C port and it appears as the native MSX keyboard to the host system.
 
+> # ⚠️ TEST PURPOSES ONLY — USE AT YOUR OWN RISK ⚠️
+>
+> **This firmware is for TEST PURPOSES ONLY. It does NOT follow the MSX specification.**
+>
+> The MSX keyboard belongs to the computer's own PPI (ports `0xA8`–`0xAB`). This firmware answers reads of port `0xA9` and drives the slot data bus on top of the computer's own PPI. **This may cause BUS CONTENTION — two devices driving the same data lines at the same time — and can POTENTIALLY DAMAGE YOUR COMPUTER and/or the cartridge.**
+>
+> - **DO NOT use it on computers with an integrated PPI or MSX-ENGINE** (e.g. Panasonic FS-A1FX, FS-A1ST, FS-A1GT) **or on FPGA-based MSX systems.**
+> - Even on computers with a discrete 8255 PPI, contention can still occur while a key is pressed.
+> - **You use this firmware entirely at your own risk.** No warranty is given and the author accepts no responsibility for any damage.
+>
+> If you are not sure, **do not use this firmware.**
+
 > **Compatibility Notice**: The keyboard firmware does **not** work with FPGA-based MSX systems (e.g. OCM/1chipMSX, uMSX, TRHMSX, SM-X, Zemmix Neo, etc.) or MSX computers whose PPI is integrated into a custom chip (e.g. Panasonic models using the T9769 MSX-ENGINE). In both cases, the PPI keyboard ports (`0xA8`–`0xAB`) are decoded and handled internally by the FPGA or MSX-ENGINE, so the I/O read data bus is actively driven by the on-chip PPI logic, causing bus contention with the PicoVerse. See the [FPGA Incompatibility Details](#fpga-incompatibility-details) section below for a full technical explanation.
 
 ---

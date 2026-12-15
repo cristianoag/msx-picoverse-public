@@ -86,16 +86,18 @@ wait_rd:
 .program msx_write_captor
 
 ; MSX_MEM_SETTLE: extra PIO cycles between observing /WR low and latching the
-; address+data bus (the nop itself is one more cycle). At 300 MHz each cycle is
-; ~3.3 ns, so 4 gives ~16.7 ns: the ~14.3 ns the 210 MHz build had (2 at ~4.8 ns)
-; plus a little. Raise this if a machine's slot buffers present data later than
-; the Pico samples it. With EXPLORER_SYS_CLOCK_KHZ=210000 use 2 again.
-.define MSX_MEM_SETTLE 4
+; address+data bus (the nop itself is one more cycle). 2 is ~14.3 ns at the 210 MHz
+; base clock. While the OPL4 profile runs the system clock is 300 MHz and the
+; firmware patches the delay field of the `settle` instruction to 4 (~16.7 ns,
+; see pio_bus_apply_timing() in core/system_clock.inc). Raise this if a machine's
+; slot buffers present data later than the Pico samples it.
+.define MSX_MEM_SETTLE 2
 
 .wrap_target
 wait_sltsl:
     wait 0 gpio 27            ; Wait for /SLTSL=0
     jmp pin wait_sltsl        ; If /WR=1, re-check /SLTSL
+public settle:
     nop  [MSX_MEM_SETTLE]     ; Let address/data settle
     mov isr, pins             ; Snapshot GPIOs
     push block                ; Send (addr+data) to CPU
@@ -176,7 +178,8 @@ capture:
 wait_rd:
     wait 0 gpio 24                ; Wait for /RD=0 (read cycle)
     jmp pin wait_rd               ; If /IORQ=1 (memory read), re-check
-    nop                    [1]    ; timing spacer: 2 cycles = ~6.7 ns at 300 MHz (was 1 cycle, ~4.8 ns, at 210 MHz)
+public spacer:
+    nop                           ; timing spacer: 1 cycle (~4.8 ns at 210 MHz); patched to 2 cycles (~6.7 ns) at 300 MHz
     in pins, 16                   ; Capture A0..A15 into ISR
     push block                    ; Send address to CPU via RX FIFO
     pull block                    ; Wait for CPU response in TX FIFO (data token)

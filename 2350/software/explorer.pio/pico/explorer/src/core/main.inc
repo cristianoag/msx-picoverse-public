@@ -9,8 +9,8 @@ int __no_inline_not_in_flash_func(main)()
     flash_rom = (const uint8_t *)(((uintptr_t)__flash_binary_end + FLASH_PAYLOAD_ALIGN - 1u) &
                                   ~(uintptr_t)(FLASH_PAYLOAD_ALIGN - 1u));
     rom_data = flash_rom;
-    qmi_hw->m[0].timing = EXPLORER_QMI_M0_TIMING; // flash XIP timing for the new system clock
-    set_sys_clock_khz(EXPLORER_SYS_CLOCK_KHZ, true);
+    qmi_hw->m[0].timing = EXPLORER_QMI_M0_BASE_TIMING; // Set the QMI timing for the MSX bus
+    set_sys_clock_khz(EXPLORER_CLOCK_BASE_KHZ, true);  // 210 MHz; the OPL4 profile raises it at launch
 
     stdio_init_all();     // Initialize stdio
     init_pico_chip_id();
@@ -180,6 +180,11 @@ int __no_inline_not_in_flash_func(main)()
     // no PSG mirror (the OPNA has its own SSG).
     if (opl4_audio || makoto_audio || msxaudio_audio)
         ctrl_psg_emulation = 0;
+    // The OPL4 is the only profile that needs the 300 MHz clock. It is raised
+    // here, with the MSX held in /WAIT and Core 1 stopped, before the PSRAM is
+    // brought up (or re-timed when a microSD ROM already did).
+    if (opl4_audio)
+        explorer_set_clock(true);
     // Make sure the PSRAM is up before any loader starts Core 1: the Makoto's
     // and MSX-AUDIO's ADPCM-B RAM and the OPL4 sample RAM live there.
     if (makoto_audio || opl4_audio || msxaudio_audio)

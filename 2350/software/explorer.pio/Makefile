@@ -8,7 +8,7 @@
 ######################################################################
 
 # Shared version (can be overridden on the command line)
-VERSION ?= v2.66
+VERSION ?= v2.67
 
 # Sub-project locations
 MSX_DIR       := msx

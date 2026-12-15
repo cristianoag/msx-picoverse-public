@@ -2,6 +2,17 @@
 
 This document describes the standalone USB joystick firmware for the PicoVerse 2040 cartridge. The firmware turns the cartridge into a dedicated USB-to-MSX joystick adapter: plug a standard USB gamepad into the cartridge's USB-C port and it appears as one or two native MSX joysticks to the host system, with no MSX-side software or driver required.
 
+> # ⚠️ TEST PURPOSES ONLY — USE AT YOUR OWN RISK ⚠️
+>
+> **This firmware is for TEST PURPOSES ONLY. It does NOT follow the MSX specification.**
+>
+> MSX joysticks belong to the computer's own PSG (register 14, read through port `0xA2`). This firmware answers those reads while the real PSG is also driving the slot data bus, and it pulls data lines low against the PSG when a button is pressed. **This may cause BUS CONTENTION — two devices driving the same data lines at the same time — and can POTENTIALLY DAMAGE YOUR COMPUTER and/or the cartridge.** The open-drain technique described below reduces the electrical stress but does **not** remove it.
+>
+> - **DO NOT use it on computers with an integrated PSG or MSX-ENGINE** (e.g. Panasonic FS-A1FX, FS-A1ST, FS-A1GT) **or on FPGA-based MSX systems.**
+> - **You use this firmware entirely at your own risk.** No warranty is given and the author accepts no responsibility for any damage.
+>
+> If you are not sure, **do not use this firmware.**
+
 ---
 
 ## Overview

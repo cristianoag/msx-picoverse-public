@@ -64,6 +64,19 @@
 #define MIDI_PORT_TIMERCTRL 0xEF    // 8253 control word
 
 // -----------------------------------------------------------------------
+// External cartridge configuration (MSX Datapack Vol. 3, "External MIDI
+// Interface"). Port 0xE2 is write-only and always accepted. At reset the
+// cartridge is denied (EN=1) and limited to 0xE0/0xE1 (E8=1), so it stays
+// silent until software enables it. This keeps it from fighting a built-in
+// MSX-MIDI that already answers 0xE8-0xEF.
+// -----------------------------------------------------------------------
+#define MIDI_PORT_CONFIG        0xE2    // Configuration register (write only)
+#define MIDI_PORT_LIMITED_DATA  0xE0    // 8251 data when E8=1
+#define MIDI_PORT_LIMITED_STATUS 0xE1   // 8251 status/command when E8=1
+#define MIDI_CONFIG_EN_DENY     (1u << 7)   // EN: 1 = interface denied
+#define MIDI_CONFIG_E8_LIMITED  (1u << 0)   // E8: 1 = 0xE0/0xE1 only, 0 = 0xE8-0xEF
+
+// -----------------------------------------------------------------------
 // 8251 status register bits (read from port 0xE9)
 // -----------------------------------------------------------------------
 #define MIDI_STATUS_TXRDY   (1u << 0)   // Transmitter ready

@@ -15,6 +15,7 @@ static void msx_pio_bus_init(void)
         msx_bus.offset_write = pio_add_program(msx_bus.pio, &msx_write_captor_program);
         msx_bus_programs_loaded = true;
     }
+    pio_bus_apply_timing();
 
     pio_sm_set_enabled(msx_bus.pio, msx_bus.sm_read, false);
     pio_sm_set_enabled(msx_bus.pio, msx_bus.sm_write, false);
@@ -92,6 +93,7 @@ static void msx_pio_io_bus_init(void)
         msx_io_bus.offset_io_write = pio_add_program(msx_io_bus.pio_write, &msx_io_write_captor_program);
         msx_io_write_program_loaded = true;
     }
+    pio_bus_apply_timing();
 
     pio_sm_set_enabled(msx_io_bus.pio_read, msx_io_bus.sm_io_read, false);
     pio_sm_set_enabled(msx_io_bus.pio_write, msx_io_bus.sm_io_write, false);
