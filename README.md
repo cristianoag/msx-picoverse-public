@@ -388,4 +388,4 @@ Those projects remain copyright by Oduvaldo Pavan Junior and their respective co
 Questions, test reports, and build photos are welcome. Open an issue on the public repository or reach out through the MSX retro hardware forums where PicoVerse updates are posted.
 
 Author: Cristiano Goncalves
-Last updated: 10/27/2026
+Last updated: 12/15/2026
