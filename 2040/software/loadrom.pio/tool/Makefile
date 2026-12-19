@@ -11,7 +11,13 @@
 
 # Toolchain configuration
 CC      := gcc
-XXD     := xxd
+ifeq ($(OS),Windows_NT)
+	XXD := $(UTILDIR)/$(XXD)
+	EXE := .exe
+else
+	XXD := xxd
+	EXE :=
+endif
 
 # Directory layout
 SRCDIR  := src
@@ -37,7 +43,7 @@ VERSION ?= v2.69
 
 # Project files
 SOURCES := loadrom.c 
-OUTFILE := loadrom.exe
+OUTFILE := loadrom$(EXE)
 
 # Firmware assets (generated header embeds the Pico firmware image)
 PICOBIN   := ../pico/loadrom/dist/loadrom.bin
@@ -63,7 +69,7 @@ all: clean compile package
 
 compile: $(BINDIR)/$(OUTFILE)
 
-package: $(DISDIR)/loadrom.exe
+package: $(DISDIR)/$(OUTFILE)
 
 $(BINDIR)/$(OUTFILE): $(BINDIR) $(SRCDIR)/$(SOURCES) $(PICOBIN_H) $(PICOBIN) $(NEXTOR_SUNRISE_H) $(NEXTOR_SUNRISE) $(NEXTOR3_H) $(NEXTOR3) $(KEYBOARDBIN_H) $(KEYBOARDBIN) $(MIDIBIN_H) $(MIDIBIN) $(MIDIPACBIN_H) $(MIDIPACBIN) $(JOYSTICKBIN_H) $(JOYSTICKBIN)
 	@echo "Compiling $@"
@@ -71,31 +77,31 @@ $(BINDIR)/$(OUTFILE): $(BINDIR) $(SRCDIR)/$(SOURCES) $(PICOBIN_H) $(PICOBIN) $(N
 
 $(PICOBIN_H): $(PICOBIN)
 	@echo "Embedding Pico firmware into header"
-	$(UTLDIR)/$(XXD) -i $< $@
+	$(XXD) -i $< $@
 
 $(NEXTOR_SUNRISE_H): $(NEXTOR_SUNRISE)
 	@echo "Embedding Sunrise Nextor ROM into header"
-	$(UTLDIR)/$(XXD) -i $< $@
+	$(XXD) -i $< $@
 
 $(NEXTOR3_H): $(NEXTOR3)
 	@echo "Embedding Sunrise Nextor 3.0.1 ROM into header"
-	$(UTLDIR)/$(XXD) -i $< $@
+	$(XXD) -i $< $@
 
 $(KEYBOARDBIN_H): $(KEYBOARDBIN)
 	@echo "Embedding Keyboard firmware into header"
-	$(UTLDIR)/$(XXD) -i $< $@
+	$(XXD) -i $< $@
 
 $(MIDIBIN_H): $(MIDIBIN)
 	@echo "Embedding MIDI firmware into header"
-	$(UTLDIR)/$(XXD) -i $< $@
+	$(XXD) -i $< $@
 
 $(MIDIPACBIN_H): $(MIDIPACBIN)
 	@echo "Embedding MIDI-PAC firmware into header"
-	$(UTLDIR)/$(XXD) -i $< $@
+	$(XXD) -i $< $@
 
 $(JOYSTICKBIN_H): $(JOYSTICKBIN)
 	@echo "Embedding Joystick firmware into header"
-	$(UTLDIR)/$(XXD) -i $< $@
+	$(XXD) -i $< $@
 
 $(BINDIR):
 	@mkdir $@
@@ -103,7 +109,7 @@ $(BINDIR):
 $(DISDIR):
 	@mkdir $@
 
-$(DISDIR)/loadrom.exe: $(DISDIR) $(BINDIR)/$(OUTFILE)
+$(DISDIR)/$(OUTFILE): $(DISDIR) $(BINDIR)/$(OUTFILE)
 	@echo "Packaging $@"
 	cp $(BINDIR)/$(OUTFILE) $@
 
