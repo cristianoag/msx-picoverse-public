@@ -5,14 +5,18 @@
 
 static system_audio_profile_t system_audio_resolve_profile(void)
 {
+    if (ctrl_audio_selection == AUDIO_PROFILE_AUTO)
+        return SYSTEM_AUDIO_PROFILE_AUTO;
     if (sn_audio_selected())
         return SYSTEM_AUDIO_PROFILE_DUAL_PSG;
     if (ctrl_audio_selection == AUDIO_PROFILE_MAKOTO_OPNA)
         return SYSTEM_AUDIO_PROFILE_MAKOTO;
-    if (ctrl_audio_selection == AUDIO_PROFILE_OPL4_22K)
+    if (AUDIO_PROFILE_IS_OPL4(ctrl_audio_selection))
         return SYSTEM_AUDIO_PROFILE_OPL4;
     if (ctrl_audio_selection == AUDIO_PROFILE_MSX_AUDIO)
         return SYSTEM_AUDIO_PROFILE_MSX_AUDIO;
+    if (ctrl_audio_selection == AUDIO_PROFILE_MSX_STEREO)
+        return SYSTEM_AUDIO_PROFILE_MSX_STEREO;
     if (ctrl_audio_selection == AUDIO_PROFILE_MSX_MUSIC)
         return SYSTEM_AUDIO_PROFILE_MSX_MUSIC;
     if (ctrl_audio_selection == AUDIO_PROFILE_DUAL_PSG)
@@ -46,6 +50,9 @@ static void __attribute__((noinline)) system_audio_init_for_sunrise(bool service
     system_audio_profile_t profile = system_audio_resolve_profile();
     switch (profile)
     {
+    case SYSTEM_AUDIO_PROFILE_AUTO:
+        auto_audio_init();
+        break;
     case SYSTEM_AUDIO_PROFILE_MSX_MUSIC:
         msx_music_shared_audio = true;
         msx_music_core1_services_io = service_io_on_core1;
@@ -98,6 +105,11 @@ static void __attribute__((noinline)) system_audio_init_for_sunrise(bool service
         if (!msxaudio_start(service_io_on_core1))
             profile = SYSTEM_AUDIO_PROFILE_NONE;
         break;
+    case SYSTEM_AUDIO_PROFILE_MSX_STEREO:
+        // Same rule: no PSG mirror, and a failed start leaves the bus untouched.
+        if (!msxstereo_start(service_io_on_core1))
+            profile = SYSTEM_AUDIO_PROFILE_NONE;
+        break;
     case SYSTEM_AUDIO_PROFILE_SCC_EXTERNAL:
     case SYSTEM_AUDIO_PROFILE_SCC_PLUS_EXTERNAL:
         scc_audio_init_for_type(profile == SYSTEM_AUDIO_PROFILE_SCC_PLUS_EXTERNAL ? SCC_ENHANCED : SCC_STANDARD);
@@ -144,6 +156,10 @@ static inline bool __not_in_flash_func(system_audio_handle_io_write)(uint8_t por
         return opl4_handle_io_write(port, data);
     case SYSTEM_AUDIO_PROFILE_MSX_AUDIO:
         return msxaudio_handle_io_write(port, data);
+    case SYSTEM_AUDIO_PROFILE_MSX_STEREO:
+        return msxstereo_handle_io_write(port, data);
+    case SYSTEM_AUDIO_PROFILE_AUTO:
+        return auto_audio_write(port, data);
     case SYSTEM_AUDIO_PROFILE_YM2151_SFG05:
     case SYSTEM_AUDIO_PROFILE_YM2151_SFG01:
     case SYSTEM_AUDIO_PROFILE_SCC_EXTERNAL:
@@ -162,6 +178,10 @@ static bool __no_inline_not_in_flash_func(system_audio_handle_io_read)(uint8_t p
         return opl4_handle_io_read(port, data);
     if (system_audio_profile == SYSTEM_AUDIO_PROFILE_MSX_AUDIO)
         return msxaudio_handle_io_read(port, data);
+    if (system_audio_profile == SYSTEM_AUDIO_PROFILE_MSX_STEREO)
+        return msxstereo_handle_io_read(port, data);
+    if (system_audio_profile == SYSTEM_AUDIO_PROFILE_AUTO)
+        return auto_audio_read(port, data);
     return sn_handle_io_read(port, data);
 }
 
@@ -194,6 +214,13 @@ static inline void __not_in_flash_func(system_audio_service_core1)(void)
         break;
     case SYSTEM_AUDIO_PROFILE_MSX_AUDIO:
         msxaudio_audio_service_buffer();
+        break;
+    case SYSTEM_AUDIO_PROFILE_MSX_STEREO:
+        msxstereo_audio_service_buffer();
+        break;
+    case SYSTEM_AUDIO_PROFILE_AUTO:
+        __dmb(); // Pair with publication after the chip queues are prepared.
+        auto_audio_service();
         break;
     case SYSTEM_AUDIO_PROFILE_SCC_EXTERNAL:
     case SYSTEM_AUDIO_PROFILE_SCC_PLUS_EXTERNAL:

@@ -40,6 +40,8 @@
 #define OPL4_PORT_PCM_REG    0x7Eu
 #define OPL4_PORT_PCM_DATA   0x7Fu
 #define OPL4_SAMPLE_RAM_SIZE (2u * 1024u * 1024u)
+// AUTO keeps Y8950 and OPNA sample memory above the MoonSound bank.
+#define AUTO_SAMPLE_RAM_SIZE (OPL4_SAMPLE_RAM_SIZE + 2u * MAKOTO_ADPCM_RAM_SIZE)
 #define OPL4_MEMORY_MASK     0x3FFFFFu
 #define OPL4_QUEUE_SIZE      2048u
 #define OPL4_QUEUE_MASK      (OPL4_QUEUE_SIZE - 1u)
@@ -435,16 +437,20 @@ static bool opl4_prepare(void)
 {
     if (!psram_bring_up_once())
         return false;
-    const uint32_t sample_ram_offset = PSRAM_TOTAL_SIZE - OPL4_SAMPLE_RAM_SIZE;
+    bool automatic = ctrl_audio_selection == AUDIO_PROFILE_AUTO;
+    uint32_t reserve = automatic ? AUTO_SAMPLE_RAM_SIZE : OPL4_SAMPLE_RAM_SIZE;
+    const uint32_t sample_ram_offset = PSRAM_TOTAL_SIZE - reserve;
     if (psram_mgr.next_free > sample_ram_offset)
         return false;
-    psram_mgr.reserved_top = OPL4_SAMPLE_RAM_SIZE; // nothing allocated later may overlap it
+    psram_mgr.reserved_top = reserve; // nothing allocated later may overlap it
     opl4_sample_ram = (uint8_t *)(PSRAM_BASE_ADDR + sample_ram_offset);
     opl4_wave_rom = flash_rom + YRW801_FLASH_OFFSET;
 
     uint8_t *arena = OPLL_borrow_table_memory(OPL4_ARENA_SIZE);
     if (!arena)
         return false;
+    if (automatic)
+        arena += FM_ARENA_CHIP_LIMIT;
     uintptr_t chip_at = ((uintptr_t)arena + 15u) & ~(uintptr_t)15u;
     uintptr_t shared_at = (chip_at + OPL4_StateSize() + 15u) & ~(uintptr_t)15u;
     if (shared_at + sizeof(opl4_shared_t) > (uintptr_t)arena + FM_ARENA_CHIP_LIMIT)

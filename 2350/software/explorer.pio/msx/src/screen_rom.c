@@ -1072,13 +1072,14 @@ static unsigned char audio_profile_is_supported(const ROMRecord *record, unsigne
     if (audio_profile == AUDIO_PROFILE_DUAL_PSG) {
         return record_supports_dual_psg(record);
     }
-    if (audio_profile == AUDIO_PROFILE_OPL4_22K) {
+    if (audio_profile == AUDIO_PROFILE_OPL4_22K || audio_profile == AUDIO_PROFILE_OPL4_STD ||
+        audio_profile == AUDIO_PROFILE_AUTO) {
         return record_supports_opl4(record);
     }
     if (audio_profile == AUDIO_PROFILE_MAKOTO_OPNA) {
         return record_supports_makoto(record);
     }
-    if (audio_profile == AUDIO_PROFILE_MSX_AUDIO) {
+    if (audio_profile == AUDIO_PROFILE_MSX_AUDIO || audio_profile == AUDIO_PROFILE_MSX_STEREO) {
         return record_supports_msxaudio(record);
     }
     if (audio_profile == AUDIO_PROFILE_MSX_MUSIC) {
@@ -1105,6 +1106,7 @@ static unsigned char sanitize_audio_profile(const ROMRecord *record, unsigned ch
 static unsigned char next_audio_profile(const ROMRecord *record, unsigned char audio_profile, int dir) {
     static const unsigned char audio_profiles[] = {
         AUDIO_PROFILE_NONE,
+        AUDIO_PROFILE_AUTO,
         AUDIO_PROFILE_SCC,
         AUDIO_PROFILE_SCC_PLUS,
         AUDIO_PROFILE_SCC_EXTERNAL,
@@ -1118,9 +1120,11 @@ static unsigned char next_audio_profile(const ROMRecord *record, unsigned char a
         AUDIO_PROFILE_DUAL_PSG,
         AUDIO_PROFILE_MSX_MUSIC,
         AUDIO_PROFILE_SN76489_FRANKY,
+        AUDIO_PROFILE_OPL4_STD,
         AUDIO_PROFILE_OPL4_22K,
         AUDIO_PROFILE_MAKOTO_OPNA,
-        AUDIO_PROFILE_MSX_AUDIO
+        AUDIO_PROFILE_MSX_AUDIO,
+        AUDIO_PROFILE_MSX_STEREO
     };
     const unsigned int audio_count = (unsigned int)(sizeof(audio_profiles) / sizeof(audio_profiles[0]));
     int current = -1;
@@ -1182,12 +1186,18 @@ static void build_audio_text(const ROMRecord *record, unsigned char audio_profil
         audio_label = "Dual PSG";
     } else if (audio_profile == AUDIO_PROFILE_MSX_MUSIC) {
         audio_label = "FMPAC/MSX-MUSIC";
-    } else if (audio_profile == AUDIO_PROFILE_OPL4_22K) {
+    } else if (audio_profile == AUDIO_PROFILE_AUTO) {
+        audio_label = "AUTO (BETA)";
+    } else if (audio_profile == AUDIO_PROFILE_OPL4_STD) {
         audio_label = "YMF278B OPL4";
+    } else if (audio_profile == AUDIO_PROFILE_OPL4_22K) {
+        audio_label = "YMF278B OPL4 (OVERCLOCK)";
     } else if (audio_profile == AUDIO_PROFILE_MAKOTO_OPNA) {
         audio_label = "Makoto YM2608";
     } else if (audio_profile == AUDIO_PROFILE_MSX_AUDIO) {
         audio_label = "MSX-AUDIO";
+    } else if (audio_profile == AUDIO_PROFILE_MSX_STEREO) {
+        audio_label = "MSX-STEREO (BETA)";
     }
     strncpy(out, audio_label, out_size - 1);
     out[out_size - 1] = '\0';

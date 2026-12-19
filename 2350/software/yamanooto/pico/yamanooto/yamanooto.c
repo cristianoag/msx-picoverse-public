@@ -1069,9 +1069,8 @@ static inline uint8_t __not_in_flash_func(yama_mem_read)(uint16_t addr)
     {
         if (yama_scc_register_access(maddr))
             return (uint8_t)SCC_readMem(&scc_instance, yama_scc_emulator_address(maddr));
-        // SCC+ mode register readback at 0xBFFE-0xBFFF
-        if ((maddr & 0xFFFEu) == 0xBFFEu)
-            return (uint8_t)SCC_read(&scc_instance, maddr);
+        // 0xBFFE-0xBFFF: the SCC+ mode register is write-only; reads
+        // return the mapped ROM, as in openMSX.
     }
 
     if (configReg & YAMA_ROMDIS)

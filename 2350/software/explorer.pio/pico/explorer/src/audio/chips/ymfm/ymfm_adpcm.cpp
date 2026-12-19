@@ -661,9 +661,12 @@ void adpcm_b_channel::write(uint32_t regnum, uint8_t value)
 				m_dummy_read = 0;
 			}
 
-			// did we hit the end? if so, signal EOS
+			// The end address is inclusive. Commit the final byte once,
+			// then keep EOS set until the next transfer.
 			if (at_end())
 			{
+				if (!(m_status & STATUS_EOS))
+					m_owner.intf().ymfm_external_write(ACCESS_ADPCM_B, m_curaddress, value);
 				debug::log_keyon("%s\n", "ADPCM EOS");
 				m_status = STATUS_EOS | STATUS_BRDY;
 			}

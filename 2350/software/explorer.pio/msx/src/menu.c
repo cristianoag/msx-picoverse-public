@@ -1143,7 +1143,7 @@ void loadGame(int index, unsigned char quick_run)
     }
     unsigned char mapper = record_mapper_code(record->Mapper);
     /* ASC16X-FR must always be able to save, so it needs its writable array in
-       PSRAM. MSX-MUSIC and the FM chips (OPL4, Makoto, MSX-AUDIO) take the
+       PSRAM. MSX-MUSIC and the FM chips (OPL4, Makoto, MSX-AUDIO, MSX-STEREO) take the
        internal SRAM cache and, for the chips, the top of the PSRAM, which lowers
        the largest device from 8 MB to 4 MB; the profile screen hides them for
        larger ROMs and this refuses a stale choice. */

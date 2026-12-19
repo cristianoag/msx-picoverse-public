@@ -197,12 +197,21 @@
 #define AUDIO_PROFILE_SN76489_FRANKY 13u
 // Profile 14 was a short-lived SN76489AN MMM profile and is never reused.
 // OPL4 / MoonSound (YMF278B) with the YRW801-M wave ROM, rendered at 22.05 kHz.
+// 15 is "YMF278B OPL4 (OVERCLOCK)": launching it raises the system clock to 300 MHz
+// (core/system_clock.inc). 18 is the same chip at the normal 210 MHz.
 #define AUDIO_PROFILE_OPL4_22K 15u
+#define AUDIO_PROFILE_OPL4_STD 18u
+#define AUDIO_PROFILE_IS_OPL4(p) ((p) == AUDIO_PROFILE_OPL4_22K || (p) == AUDIO_PROFILE_OPL4_STD)
 // Makoto YM2608 (OPNA) at 8 MHz on ports 0x14-0x17, as VGMPlay MSX drives it.
 #define AUDIO_PROFILE_MAKOTO_OPNA 16u
 // MSX-AUDIO (Yamaha Y8950 with 256 KB of ADPCM RAM) on ports 0xC0/0xC1, at the
 // chip's native 49716 Hz.
 #define AUDIO_PROFILE_MSX_AUDIO 17u
+// MSX-STEREO: a YM2413 (MSX-MUSIC, ports 0x7C/0x7D) on the left channel and a
+// Y8950 (MSX-AUDIO, ports 0xC0/0xC1) on the right one, both at 49716 Hz and
+// reached through their I/O ports only (no BIOS, no extra subslot).
+#define AUDIO_PROFILE_MSX_STEREO 19u
+#define AUDIO_PROFILE_AUTO 20u
 
 #define PSG_SAMPLE_RATE 44100
 #define PSG_CLOCK       1789773

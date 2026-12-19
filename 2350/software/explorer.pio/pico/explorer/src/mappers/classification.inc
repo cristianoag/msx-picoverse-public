@@ -19,6 +19,8 @@ typedef enum {
     AUDIO_MODE_OPL4_22K,
     AUDIO_MODE_MAKOTO_OPNA,
     AUDIO_MODE_MSX_AUDIO,
+    AUDIO_MODE_MSX_STEREO,
+    AUDIO_MODE_AUTO,
 } audio_mode_t;
 
 static const char *EXCLUDED_SD_FOLDERS[] = {
@@ -81,7 +83,8 @@ static bool dsk_audio_mode_supported(audio_mode_t mode, bool megaram) {
            mode == AUDIO_MODE_MSX_MUSIC || mode == AUDIO_MODE_DUAL_PSG ||
            mode == AUDIO_MODE_YM2151_SFG05 || mode == AUDIO_MODE_YM2151_SFG01 ||
            mode == AUDIO_MODE_SN76489_FRANKY || mode == AUDIO_MODE_MAKOTO_OPNA ||
-           mode == AUDIO_MODE_OPL4_22K || mode == AUDIO_MODE_MSX_AUDIO;
+           mode == AUDIO_MODE_OPL4_22K || mode == AUDIO_MODE_MSX_AUDIO || mode == AUDIO_MODE_MSX_STEREO ||
+           mode == AUDIO_MODE_AUTO;
 }
 
 static bool opl4_game_mapper_supported(uint8_t mapper) {
@@ -114,7 +117,9 @@ static bool makoto_mapper_supported(uint8_t mapper) {
 
 // The MSX-AUDIO needs only plain I/O ports and 256 KB of ADPCM RAM, so it runs
 // wherever the Makoto does: the game ROMs, the Sunrise and Carnivore2 Nextor
-// loaders and the DSK ones. MegaRAM and PicoAmp have no path.
+// loaders and the DSK ones. MegaRAM and PicoAmp have no path. MSX-STEREO needs
+// the same two things (its ports and the 256 KB) and no BIOS subslot, so the
+// rule is the same: none of these restrictions came from the BIOS.
 static bool msxaudio_mapper_supported(uint8_t mapper) {
     return makoto_mapper_supported(mapper);
 }
@@ -124,7 +129,11 @@ static audio_mode_t resolve_audio_mode(uint8_t mapper, uint8_t requested_profile
         return AUDIO_MODE_NONE;
     if (requested_profile == AUDIO_PROFILE_MSX_AUDIO)
         return msxaudio_mapper_supported(mapper) ? AUDIO_MODE_MSX_AUDIO : AUDIO_MODE_NONE;
-    if (requested_profile == AUDIO_PROFILE_OPL4_22K)
+    if (requested_profile == AUDIO_PROFILE_MSX_STEREO)
+        return msxaudio_mapper_supported(mapper) ? AUDIO_MODE_MSX_STEREO : AUDIO_MODE_NONE;
+    if (requested_profile == AUDIO_PROFILE_AUTO)
+        return opl4_mapper_supported(mapper) ? AUDIO_MODE_AUTO : AUDIO_MODE_NONE;
+    if (AUDIO_PROFILE_IS_OPL4(requested_profile))
         return opl4_mapper_supported(mapper) ? AUDIO_MODE_OPL4_22K : AUDIO_MODE_NONE;
     if (requested_profile == AUDIO_PROFILE_MAKOTO_OPNA)
         return makoto_mapper_supported(mapper) ? AUDIO_MODE_MAKOTO_OPNA : AUDIO_MODE_NONE;

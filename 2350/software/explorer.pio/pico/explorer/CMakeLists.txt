@@ -52,6 +52,11 @@ pico_sdk_init()
 set(EXPLORER_USB_STDIO_DEBUG 0)
 # Keep the FM/PSG trace buffers off while diagnosing MP3 memory/startup.
 set(EXPLORER_AUDIO_TRACE 0)
+# Set to 1 to build the MSX-STEREO profile with its diagnostics: cycles per
+# frame of each chip, core utilisation, late buffers, queue depth and overflow
+# and Y8950 read latency (msxstereo_diag_t in src/audio/msx_stereo.inc; with
+# EXPLORER_USB_STDIO_DEBUG the report is printed when 'm' is sent to the CDC port).
+set(EXPLORER_MSXSTEREO_DIAG 0)
 
 # Add executable. Default name is the project name, version 0.1
 set(EXPLORER_SOURCES
@@ -70,6 +75,7 @@ set(EXPLORER_SOURCES
     src/audio/chips/ymfm/ymfm_opm.cpp
     src/audio/chips/emu278b.cpp
     src/audio/chips/emuy8950.cpp
+    src/audio/chips/emuymfm2413.cpp
     src/audio/chips/ymfm/ymfm_opl.cpp
     src/audio/chips/ymfm/ymfm_pcm.cpp
     src/audio/chips/ymfm/ymfm_adpcm.cpp
@@ -133,12 +139,14 @@ set_source_files_properties(
     src/audio/chips/ymfm/ymfm_opm.cpp
     PROPERTIES COMPILE_DEFINITIONS "OPL4_OUTPUT_STEP=1;OPL4_SKIP_INACTIVE_FM=0;OPL4_SKIP_INACTIVE_PCM=0"
 )
-# MSX-AUDIO (Y8950) profile: native 49716 Hz. The Y8950 lives in ymfm_opl.cpp
-# next to the OPL4 and runs at native rate even though that unit is built with
-# OPL4_OUTPUT_STEP=2: the step is selected per register set (fm_output_step in
-# ymfm_fm.h), and only the OPL4 one is reduced.
+# MSX-AUDIO (Y8950) and MSX-STEREO (YM2413 + Y8950) profiles: native 49716 Hz.
+# The Y8950 and the YM2413 live in ymfm_opl.cpp next to the OPL4 and run at native
+# rate even though that unit is built with OPL4_OUTPUT_STEP=2: the step is
+# selected per register set (fm_output_step in ymfm_fm.h), and only the OPL4
+# one is reduced.
 set_source_files_properties(
     src/audio/chips/emuy8950.cpp
+    src/audio/chips/emuymfm2413.cpp
     PROPERTIES COMPILE_OPTIONS "-O3;-funroll-loops"
 )
 # Makoto YM2608 profile: the FM engine runs at half its native rate (step 2: each
@@ -198,6 +206,7 @@ target_compile_definitions(explorer PRIVATE
     PICO_FLASH_SIZE_BYTES=${EXPLORER_FLASH_SIZE_BYTES}
     EXPLORER_USB_STDIO_DEBUG=$<BOOL:${EXPLORER_USB_STDIO_DEBUG}>
     EXPLORER_AUDIO_TRACE=$<BOOL:${EXPLORER_AUDIO_TRACE}>
+    MSXSTEREO_DIAG=$<BOOL:${EXPLORER_MSXSTEREO_DIAG}>
     EXPLORER_VERSION="${EXPLORER_VERSION}"
     PICO_STDIO_USB_CONNECT_WAIT_TIMEOUT_MS=5000
     PICO_STDIO_USB_ENABLE_RESET_VIA_VENDOR_INTERFACE=0

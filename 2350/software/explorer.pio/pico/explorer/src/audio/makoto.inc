@@ -52,9 +52,10 @@ static void makoto_init(bool core1_services_io)
     makoto_ready = false;
 
     uint8_t *ram = NULL;
+    bool automatic = ctrl_audio_selection == AUDIO_PROFILE_AUTO;
     if (psram_bring_up_once())
     {
-        const uint32_t ram_offset = PSRAM_TOTAL_SIZE - MAKOTO_ADPCM_RAM_SIZE;
+        const uint32_t ram_offset = PSRAM_TOTAL_SIZE - MAKOTO_ADPCM_RAM_SIZE * (automatic ? 2u : 1u);
         if (psram_mgr.next_free <= ram_offset)
             ram = (uint8_t *)(PSRAM_BASE_ADDR + ram_offset);
     }
@@ -62,6 +63,8 @@ static void makoto_init(bool core1_services_io)
     uint8_t *arena = OPLL_borrow_table_memory(MAKOTO_ARENA_SIZE);
     if (!arena)
         return;
+    if (automatic)
+        arena += 2u * FM_ARENA_CHIP_LIMIT;
     uintptr_t chip_at = ((uintptr_t)arena + 15u) & ~(uintptr_t)15u;
     uintptr_t shared_at = (chip_at + OPNA_StateSize() + 15u) & ~(uintptr_t)15u;
     if (shared_at + sizeof(makoto_shared_t) > (uintptr_t)arena + FM_ARENA_CHIP_LIMIT)
@@ -76,7 +79,8 @@ static void makoto_init(bool core1_services_io)
     makoto_sync_pending = false;
     makoto_addr_fm1 = 0;
     makoto_addr_fm2 = 0;
-    msx_pio_io_bus_init();
+    if (!automatic)
+        msx_pio_io_bus_init();
     makoto_ready = true;
 }
 

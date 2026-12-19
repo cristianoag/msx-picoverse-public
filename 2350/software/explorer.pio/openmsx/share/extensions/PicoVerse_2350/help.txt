@@ -42,8 +42,8 @@
 80 2 H Options
 80 2 L Mapper    How the cartridge maps the ROM. SD ROMs are detected; change it only
 80 2 L           if the game does not start. ASC16X-FR adds FlashROM game saves.
-80 2 L Audio     Sound hardware emulated for the game: SCC, SCC+, MSX-MUSIC, Dual
-80 2 L           PSG, SFG01/SFG05, SN76489 Franky or an external SCC cartridge.
+80 2 L Audio     Sound hardware for the game: SCC, SCC+, MSX-MUSIC, Dual PSG, SFG,
+80 2 L           Franky, OPL4, Makoto, MSX-AUDIO, MSX-STEREO or an external SCC.
 80 2 L PSG       Yes copies the MSX PSG to the cartridge audio output (DAC).
 80 2 L Volume    Level of the cartridge audio output; 100% is the normal level.
 80 2 L Freq/CPU  50/60 Hz on MSX2+ and the CPU speed, when the computer allows it.
@@ -135,7 +135,7 @@
 40 2 L Mapper   Detected; change it if the
 40 2 L          game does not start
 40 2 L Audio    SCC, SCC+, MSX-MUSIC, Dual
-40 2 L          PSG, SFG, Franky...
+40 2 L          PSG, SFG, Franky, FM chips
 40 2 L PSG      Copy the PSG to the DAC
 40 2 L Volume   Cartridge audio level
 40 2 L Freq/CPU 50/60 Hz, CPU speed if any

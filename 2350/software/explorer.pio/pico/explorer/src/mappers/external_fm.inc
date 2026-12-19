@@ -1,4 +1,4 @@
-// External FM profiles: game access and loaders (OPL4, Makoto, MSX-AUDIO)
+// External FM profiles: game access and loaders (OPL4, Makoto, MSX-AUDIO, MSX-STEREO)
 //
 // Part of the Explorer firmware translation unit: this file is #included by
 // explorer.c (see the feature list there) and is not compiled on its own.
@@ -49,7 +49,7 @@ static void __attribute__((noinline)) fm_service_idle(void)
 // subslot 0 and the BIOS in subslot 1, like the SFG's.
 static void __no_inline_not_in_flash_func(fm_game_write)(external_scc_game_t *game, uint16_t addr, uint8_t data)
 {
-    if (msxaudio_bios_slot)
+    if (msxaudio_bios_slot || ctrl_audio_selection == AUDIO_PROFILE_AUTO)
     {
         if (addr == 0xFFFFu)
         {
@@ -59,18 +59,20 @@ static void __no_inline_not_in_flash_func(fm_game_write)(external_scc_game_t *ga
         uint8_t sub = (msxaudio_subslot_reg >> ((addr >> 14) * 2)) & 0x03u;
         if (sub == 1u)
         {
-            msxaudio_bios_write(addr, data);
+            bios_slot_write(addr, data);
             return;
         }
         if (sub != 0u)
             return;
     }
+    if (ctrl_audio_selection == AUDIO_PROFILE_AUTO && mapper_supports_scc_audio(game->mapper))
+        auto_scc_write(addr, data);
     external_scc_game_write(game, addr, data);
 }
 
 static bool __no_inline_not_in_flash_func(fm_game_read)(external_scc_game_t *game, uint16_t addr, uint8_t *data)
 {
-    if (msxaudio_bios_slot)
+    if (msxaudio_bios_slot || ctrl_audio_selection == AUDIO_PROFILE_AUTO)
     {
         if (addr == 0xFFFFu)
         {
@@ -79,16 +81,20 @@ static bool __no_inline_not_in_flash_func(fm_game_read)(external_scc_game_t *gam
         }
         uint8_t sub = (msxaudio_subslot_reg >> ((addr >> 14) * 2)) & 0x03u;
         if (sub == 1u)
-            return msxaudio_bios_read(addr, data);
+            return bios_slot_read(NULL, addr, data);
         if (sub != 0u)
             return false;
     }
+    if (ctrl_audio_selection == AUDIO_PROFILE_AUTO && mapper_supports_scc_audio(game->mapper) &&
+        (megaram_scc_read(addr, data) ||
+         ((addr & 0xfffeu) == 0xbffeu && external_scc_read(addr, data))))
+        return true;
     return external_scc_game_read(game, addr, data);
 }
 
 // Game ROMs: the selected ROM is served through the normal mapper code while
-// the FM profile (OPL4, MSX-AUDIO or Makoto) answers its I/O ports. One loop
-// serves all three: it runs from SRAM, which is too scarce for a copy each.
+// the FM profile (OPL4, MSX-AUDIO, MSX-STEREO or Makoto) answers its I/O ports.
+// One loop serves all of them: it runs from SRAM, which is too scarce for a copy each.
 // Core 0 owns the I/O FIFOs here; the chip itself lives on Core 1.
 void __no_inline_not_in_flash_func(loadrom_external_fm)(uint32_t offset, bool cache_enable, uint8_t mapper, audio_mode_t mode)
 {
@@ -96,7 +102,7 @@ void __no_inline_not_in_flash_func(loadrom_external_fm)(uint32_t offset, bool ca
     // after the bootstrap restart (same sequence as the SFG).
     msxaudio_bios_slot = (mode == AUDIO_MODE_MSX_AUDIO);
     msxaudio_subslot_reg = 0u;
-    if (msxaudio_bios_slot)
+    if (msxaudio_bios_slot || ctrl_audio_selection == AUDIO_PROFILE_AUTO)
         fmpac_wait_for_expanded_bootstrap();
 
     external_scc_game_t game;
@@ -107,12 +113,19 @@ void __no_inline_not_in_flash_func(loadrom_external_fm)(uint32_t offset, bool ca
         // chip prepares its own memory afterwards, finding the same reservation.
         fr_arena_busy = true;
         // The chip's state stays in the first 32 KB; the cache takes what is
-        // left, less the MSX-AUDIO BIOS work RAM at the end of the arena.
+        // left, less the MSX-AUDIO BIOS work RAM at the end of the arena (the
+        // MSX-STEREO has no BIOS and so no work RAM).
         fr_arena_cache_slots = (uint8_t)(((OPL4_ARENA_SIZE - FM_ARENA_CHIP_LIMIT -
                                            (mode == AUDIO_MODE_MSX_AUDIO ? MSXAUDIO_BIOS_RAM_SIZE : 0u)) /
                                           ASCII16X_SLOT_SIZE));
         psram_mgr.reserved_top = (mode == AUDIO_MODE_OPL4_22K) ? OPL4_SAMPLE_RAM_SIZE
                                                                : MAKOTO_ADPCM_RAM_SIZE;
+        if (mode == AUDIO_MODE_AUTO)
+        {
+            // Multiple chips occupy the arena. Use the PSRAM cache.
+            fr_arena_cache_slots = 0;
+            psram_mgr.reserved_top = AUTO_SAMPLE_RAM_SIZE;
+        }
     }
     external_scc_game_prepare(&game, offset, cache_enable, mapper);
 
@@ -123,11 +136,26 @@ void __no_inline_not_in_flash_func(loadrom_external_fm)(uint32_t offset, bool ca
     void (*service_io)(void) = opl4_service_io;
     void (*core1_task)(void) = core1_opl4_audio;
     bool fm_on;
-    if (mode == AUDIO_MODE_MSX_AUDIO)
+    if (mode == AUDIO_MODE_AUTO)
+    {
+        service_io = auto_service_io;
+        core1_task = core1_auto_audio;
+        auto_audio_init();
+        fm_on = true;
+    }
+    else if (mode == AUDIO_MODE_MSX_AUDIO)
     {
         service_io = msxaudio_service_io;
         core1_task = core1_msxaudio_audio;
         fm_on = msxaudio_start(false);
+    }
+    else if (mode == AUDIO_MODE_MSX_STEREO)
+    {
+        // Both chips behind plain I/O ports: no BIOS slot, so none of the
+        // expanded-slot handling above applies.
+        service_io = msxstereo_service_io;
+        core1_task = core1_msxstereo_audio;
+        fm_on = msxstereo_start(false);
     }
     else if (mode == AUDIO_MODE_MAKOTO_OPNA)
     {

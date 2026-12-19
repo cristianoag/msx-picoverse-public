@@ -218,7 +218,10 @@ static void __not_in_flash_func(wifi_uart_rx_irq)(void)
     wifi_clear_hw_overrun();
 }
 
-static inline void __not_in_flash_func(wifi_uart_init_once)(void)
+// One-shot setup: kept out of line, since GCC's inlining choice for it flips with
+// unrelated code added to the unit and each inlined copy costs about 350 bytes of
+// the SRAM that the MP3 heap needs.
+static void __attribute__((noinline)) __not_in_flash_func(wifi_uart_init_once)(void)
 {
     if (wifi_uart_ready) return;
 

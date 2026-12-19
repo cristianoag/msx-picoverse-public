@@ -1,3 +1,8 @@
+# PicoVerse 2350 Yamanooto v1.20
+
+- Fixed reads of `0xBFFE-0xBFFF` returning the SCC+ mode register instead of the mapped ROM data (msx-picoverse-public#124). The mode register is write-only (as in openMSX), so `yama_mem_read()` no longer intercepts those addresses; the last two bytes of each 8 KB segment read through the bank 3 window are now correct. The `sccMode` write path is unchanged.
+- Version bumped to v1.20 (top-level and tool Makefiles, and the tool's fallback `APP_VERSION`).
+
 # PicoVerse 2350 Yamanooto v1.19
 
 - Version bumped to v1.19 (top-level and tool Makefiles, and the tool's fallback `APP_VERSION`).

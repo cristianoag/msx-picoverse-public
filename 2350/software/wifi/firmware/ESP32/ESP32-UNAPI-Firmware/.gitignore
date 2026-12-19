@@ -1,0 +1,25 @@
+# Local working notes / test artifacts (not published)
+AGENTS.md
+DIRECTCOMMANDTEST.TXT
+instrumentation_tests/
+
+# Local test keys and certificates (never commit)
+rsakey.pem
+rsakey.pub
+rsakey.txt
+TESTP.TXT
+TESTPK.PEM
+
+# IDE state
+.theia/
+.vscode/
+
+# Reference snapshots of MSX-side code (live in MSX-Development)
+CFGESP/
+CHKSSH/
+SSH/
+UNAPI_BIOS_CUSTOM_ESP_V2/
+
+# Editor/OS leftovers
+*.bak
+*.tmp

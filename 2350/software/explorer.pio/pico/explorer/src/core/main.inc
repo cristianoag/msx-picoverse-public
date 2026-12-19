@@ -47,6 +47,8 @@ int __no_inline_not_in_flash_func(main)()
     fr_rom_name = selected->Name;
     fr_arena_busy = false;
     fr_arena_cache_slots = 0;
+    if (ctrl_audio_selection == AUDIO_PROFILE_AUTO && audio_mode == AUDIO_MODE_NONE)
+        ctrl_audio_selection = AUDIO_PROFILE_NONE;
     if (sn_audio_selected() && audio_mode == AUDIO_MODE_NONE) {
         printf("SN76489: unsupported mapper %u\n", mapper);
         ctrl_audio_selection = AUDIO_PROFILE_NONE;
@@ -55,12 +57,16 @@ int __no_inline_not_in_flash_func(main)()
         printf("Makoto: unsupported mapper %u\n", mapper);
         ctrl_audio_selection = AUDIO_PROFILE_NONE;
     }
-    if (ctrl_audio_selection == AUDIO_PROFILE_OPL4_22K && audio_mode == AUDIO_MODE_NONE) {
+    if (AUDIO_PROFILE_IS_OPL4(ctrl_audio_selection) && audio_mode == AUDIO_MODE_NONE) {
         printf("OPL4: unsupported mapper %u\n", mapper);
         ctrl_audio_selection = AUDIO_PROFILE_NONE;
     }
     if (ctrl_audio_selection == AUDIO_PROFILE_MSX_AUDIO && audio_mode == AUDIO_MODE_NONE) {
         printf("MSX-AUDIO: unsupported mapper %u\n", mapper);
+        ctrl_audio_selection = AUDIO_PROFILE_NONE;
+    }
+    if (ctrl_audio_selection == AUDIO_PROFILE_MSX_STEREO && audio_mode == AUDIO_MODE_NONE) {
+        printf("MSX-STEREO: unsupported mapper %u\n", mapper);
         ctrl_audio_selection = AUDIO_PROFILE_NONE;
     }
     // Standalone MegaRAM (no Nextor) has no PSG Mirror path. Every Nextor
@@ -176,27 +182,32 @@ int __no_inline_not_in_flash_func(main)()
     bool opl4_audio = (audio_mode == AUDIO_MODE_OPL4_22K);
     bool makoto_audio = (audio_mode == AUDIO_MODE_MAKOTO_OPNA);
     bool msxaudio_audio = (audio_mode == AUDIO_MODE_MSX_AUDIO);
-    // The OPL4, Makoto and MSX-AUDIO profiles spend Core 1 on their chip alone:
-    // no PSG mirror (the OPNA has its own SSG).
-    if (opl4_audio || makoto_audio || msxaudio_audio)
+    bool auto_audio = (audio_mode == AUDIO_MODE_AUTO);
+    bool msxstereo_audio = (audio_mode == AUDIO_MODE_MSX_STEREO);
+    // The OPL4, Makoto, MSX-AUDIO and MSX-STEREO profiles spend Core 1 on their
+    // chips alone: no PSG mirror (the OPNA has its own SSG).
+    if (opl4_audio || makoto_audio || msxaudio_audio || msxstereo_audio || auto_audio)
         ctrl_psg_emulation = 0;
-    // The OPL4 is the only profile that needs the 300 MHz clock. It is raised
-    // here, with the MSX held in /WAIT and Core 1 stopped, before the PSRAM is
-    // brought up (or re-timed when a microSD ROM already did).
-    if (opl4_audio)
+    // Only the OVERCLOCK OPL4 profile needs the 300 MHz clock (the plain YMF278B
+    // OPL4 runs at 210 MHz). It is raised here, with the MSX held in /WAIT and
+    // Core 1 stopped, before the PSRAM is brought up (or re-timed when a microSD
+    // ROM already did).
+    if (opl4_audio && ctrl_audio_selection == AUDIO_PROFILE_OPL4_22K)
         explorer_set_clock(true);
-    // Make sure the PSRAM is up before any loader starts Core 1: the Makoto's
-    // and MSX-AUDIO's ADPCM-B RAM and the OPL4 sample RAM live there.
-    if (makoto_audio || opl4_audio || msxaudio_audio)
+    // Make sure the PSRAM is up before any loader starts Core 1: the Makoto's,
+    // MSX-AUDIO's and MSX-STEREO's ADPCM-B RAM and the OPL4 sample RAM live there.
+    if (makoto_audio || opl4_audio || msxaudio_audio || msxstereo_audio || auto_audio)
         (void)psram_bring_up_once();
     bool cartridge_audio = scc_audio || sfg_audio || opl4_audio || makoto_audio || msxaudio_audio ||
+                           msxstereo_audio || auto_audio ||
                            audio_mode == AUDIO_MODE_DUAL_PSG ||
                            audio_mode == AUDIO_MODE_MSX_MUSIC || sn_audio_selected();
     bool psg_emulation = (ctrl_psg_emulation != 0u);
     bool system_mapper = is_system_mapper(mapper) || is_dsk;
     // The SFG and MSX-AUDIO profiles both put their BIOS in an expanded subslot
     // next to the Nextor kernel (the C2 path picks it from the audio profile).
-    bool sfg_slot = sfg_audio || msxaudio_audio;
+    // AUTO uses the same expanded slot for registers only.
+    bool sfg_slot = sfg_audio || msxaudio_audio || auto_audio;
     msxaudio_bios_slot = msxaudio_audio;
     // DSKs apply frequency through the hidden Nextor kernel's INIT; other
     // system entries keep their frequency untouched. CPU speed is injected into
@@ -288,6 +299,11 @@ int __no_inline_not_in_flash_func(main)()
 
     ym2151_sfg_variant_t sfg_variant = audio_mode == AUDIO_MODE_YM2151_SFG01 ? YM2151_SFG01 : YM2151_SFG05;
 
+    if (auto_audio && !system_mapper) {
+        loadrom_external_fm(rom_offset, cache_enable, mapper, AUDIO_MODE_AUTO);
+        continue;
+    }
+
     if (opl4_audio && !system_mapper) {
         debug_trace("DBG launch load opl4");
         loadrom_external_fm(rom_offset, cache_enable, mapper, AUDIO_MODE_OPL4_22K);
@@ -297,6 +313,12 @@ int __no_inline_not_in_flash_func(main)()
     if (msxaudio_audio && !system_mapper) {
         debug_trace("DBG launch load msx-audio");
         loadrom_external_fm(rom_offset, cache_enable, mapper, AUDIO_MODE_MSX_AUDIO);
+        continue;
+    }
+
+    if (msxstereo_audio && !system_mapper) {
+        debug_trace("DBG launch load msx-stereo");
+        loadrom_external_fm(rom_offset, cache_enable, mapper, AUDIO_MODE_MSX_STEREO);
         continue;
     }
 

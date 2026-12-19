@@ -157,12 +157,14 @@ protected:
 // forward declarations
 template<class RegisterType> class fm_engine_base;
 template<int Revision> class opl_registers_base;
+class opll_registers;
 
 // PicoVerse: OPL4_OUTPUT_STEP native sample periods are rendered per generated
 // sample (2 = half rate: phase, envelope, LFO and timer steps are scaled so
 // pitch and tempo do not change). It is a property of the register set, not of
-// the translation unit, because ymfm_opl.cpp holds both the OPL4 (half rate)
-// and the Y8950/OPL (native rate, MSX-AUDIO) cores.
+// the translation unit, because ymfm_opl.cpp holds the OPL4 (half rate), the
+// Y8950/OPL (native rate, MSX-AUDIO) and the OPLL/YM2413 (native rate,
+// MSX-STEREO) cores.
 #ifndef OPL4_OUTPUT_STEP
 #define OPL4_OUTPUT_STEP 1
 #endif
@@ -173,6 +175,10 @@ struct fm_output_step<opl_registers_base<Revision>>
 {
 	static constexpr uint32_t value = (Revision == 4) ? OPL4_OUTPUT_STEP : 1u;
 };
+// Without this the OPLL would inherit the doubled step of ymfm_opl.cpp and play
+// an octave high (a 440 Hz note measured 880 Hz).
+template<>
+struct fm_output_step<opll_registers> { static constexpr uint32_t value = 1u; };
 
 // ======================> fm_operator
 

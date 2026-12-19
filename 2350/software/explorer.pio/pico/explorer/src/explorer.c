@@ -45,6 +45,7 @@
 #include "audio/chips/emu278b.h"
 #include "audio/chips/emu2608.h"
 #include "audio/chips/emuy8950.h"
+#include "audio/chips/emuymfm2413.h"
 #include "msx_bus.pio.h"
 #include "pico/audio_i2s.h"
 #include "storage/sunrise_ide.h"
@@ -144,7 +145,9 @@
 #include "mappers/external_sfg.inc"                 // External SFG bus
 #include "audio/opl4.inc"                           // OPL4 / MoonSound audio
 #include "audio/msxaudio.inc"                       // MSX-AUDIO (Y8950) audio
-#include "mappers/external_fm.inc"                  // External FM profiles: game access and loaders (OPL4, Makoto, MSX-AUDIO)
+#include "audio/msx_stereo.inc"                     // MSX-STEREO (YM2413 left, Y8950 right) audio
+#include "audio/auto.inc"                           // Register-only automatic audio selection
+#include "mappers/external_fm.inc"                  // External FM profiles: game access and loaders (OPL4, Makoto, MSX-AUDIO, MSX-STEREO)
 #include "mappers/sfg.inc"                          // SFG loaders
 #include "mappers/sunrise_fmpac.inc"                // Sunrise FM-PAC loaders
 #include "mappers/sunrise_scc_sfg.inc"              // Sunrise SCC and SFG loaders

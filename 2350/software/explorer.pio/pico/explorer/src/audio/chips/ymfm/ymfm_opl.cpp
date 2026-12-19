@@ -891,6 +891,7 @@ void y8950::reset()
 {
 	// reset the engines
 	m_fm.reset();
+	m_fm.set_irq_mask(fm_engine::STATUS_TIMERA | fm_engine::STATUS_TIMERB);
 	m_adpcm_b.reset();
 }
 
@@ -1032,6 +1033,14 @@ void y8950::write_data(uint8_t data)
 			break;
 
 		case 0x07:  // ADPCM-B registers
+			m_adpcm_b.write(0, data);
+			// PicoVerse: CPU sample uploads poll IRQ after clearing the flags
+			// between bytes. Allow BRDY/EOS through the register 04 mask in
+			// external write mode only. Idle BRDY must not hold /INT low.
+			m_fm.set_irq_mask((data & 0xe1) == 0x60 ? ALL_IRQS :
+				fm_engine::STATUS_TIMERA | fm_engine::STATUS_TIMERB);
+			break;
+
 		case 0x09:
 		case 0x0a:
 		case 0x0b:

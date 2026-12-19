@@ -23,7 +23,7 @@ UTLDIR  := utils
 CCFLAGS := -g
 
 # Application metadata
-VERSION ?= v1.19
+VERSION ?= v1.20
 
 # Project files
 SOURCES := yamanooto.c

@@ -12,13 +12,21 @@
 
 # Toolchain configuration
 CC      := gcc
-XXD     := xxd
 
 # Directory layout
 SRCDIR  := src
 BINDIR  := build
 DISDIR  := dist
 UTLDIR  := utils
+
+# Platform configuration (Windows uses the bundled xxd.exe; Linux uses the system xxd)
+ifeq ($(OS),Windows_NT)
+XXD := $(UTLDIR)/xxd.exe
+EXE := .exe
+else
+XXD := xxd
+EXE :=
+endif
 
 # Build flags
 VERBOSE ?= --verbose
@@ -38,7 +46,7 @@ VERSION ?= v1.01
 
 # Project files
 SOURCES := msxusbfdd.c
-OUTFILE := msxusbfdd.exe
+OUTFILE := msxusbfdd$(EXE)
 
 # Firmware assets (generated headers embed the Pico firmware image and the MSX BIOS ROM)
 PICOBIN   := ../pico/msxusbfdd/dist/msxusbfdd.bin
@@ -55,7 +63,7 @@ all: clean compile package
 
 compile: $(BINDIR)/$(OUTFILE)
 
-package: $(DISDIR)/msxusbfdd.exe
+package: $(DISDIR)/$(OUTFILE)
 
 $(BINDIR)/$(OUTFILE): $(BINDIR) $(SRCDIR)/$(SOURCES) $(PICOBIN_H) $(PICOBIN) $(MSXROM_H) $(MSXROM)
 	@echo "Compiling $@"
@@ -63,11 +71,11 @@ $(BINDIR)/$(OUTFILE): $(BINDIR) $(SRCDIR)/$(SOURCES) $(PICOBIN_H) $(PICOBIN) $(M
 
 $(PICOBIN_H): $(PICOBIN)
 	@echo "Embedding Pico firmware into header"
-	$(UTLDIR)/$(XXD) -i $< $@
+	$(XXD) -i $< $@
 
 $(MSXROM_H): $(MSXROM)
 	@echo "Embedding MSX USB FDD BIOS ROM into header"
-	$(UTLDIR)/$(XXD) -i $< $@
+	$(XXD) -i $< $@
 
 $(BINDIR):
 	@mkdir $@
@@ -75,11 +83,11 @@ $(BINDIR):
 $(DISDIR):
 	@mkdir $@
 
-$(DISDIR)/msxusbfdd.exe: $(DISDIR) $(BINDIR)/$(OUTFILE)
+$(DISDIR)/$(OUTFILE): $(DISDIR) $(BINDIR)/$(OUTFILE)
 	@echo "Packaging $@"
 	cp $(BINDIR)/$(OUTFILE) $@
 
 clean:
 	@echo "Cleaning ...."
-	$(RM) $(BINDIR)/*.exe $(BINDIR)/*.uf2 $(SRCDIR)/msxusbfdd.h $(SRCDIR)/msxusbfdd_rom.h
+	$(RM) $(BINDIR)/*.exe $(BINDIR)/$(OUTFILE) $(BINDIR)/*.uf2 $(SRCDIR)/msxusbfdd.h $(SRCDIR)/msxusbfdd_rom.h
 	$(RM) $(DISDIR)/*

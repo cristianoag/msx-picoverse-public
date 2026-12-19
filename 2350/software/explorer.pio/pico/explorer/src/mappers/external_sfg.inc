@@ -49,6 +49,9 @@ static inline bool __not_in_flash_func(sfg_read)(const uint8_t *bios_base, uint1
             return true;
     }
 
+    if (!bios_base) // AUTO exposes only the registers above.
+        return false;
+
     if ((addr & 0x3F80u) == 0x3F80u)
     {
         *data = 0xFFu;

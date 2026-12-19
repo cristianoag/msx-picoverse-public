@@ -322,7 +322,9 @@ static void __no_inline_not_in_flash_func(msxaudio_bios_write)(uint16_t addr, ui
 
 static void __no_inline_not_in_flash_func(bios_slot_write)(uint16_t addr, uint8_t data)
 {
-    if (msxaudio_bios_slot)
+    if (ctrl_audio_selection == AUDIO_PROFILE_AUTO)
+        auto_memory_write(addr, data);
+    else if (msxaudio_bios_slot)
         msxaudio_bios_write(addr, data);
     else
         sfg_write(addr, data);
@@ -330,25 +332,32 @@ static void __no_inline_not_in_flash_func(bios_slot_write)(uint16_t addr, uint8_
 
 static bool __no_inline_not_in_flash_func(bios_slot_read)(const uint8_t *sfg_bios_base, uint16_t addr, uint8_t *data)
 {
+    if (ctrl_audio_selection == AUDIO_PROFILE_AUTO)
+        return auto_memory_read(addr, data);
     if (msxaudio_bios_slot)
         return msxaudio_bios_read(addr, data);
     return sfg_read(sfg_bios_base, addr, data);
+}
+
+// The 256 KB ADPCM-B RAM is the top of the PSRAM when nothing allocated so far
+// reaches into it; NULL (ADPCM-B reads 0xFF, FM still works) otherwise. Also used
+// by the MSX-STEREO profile.
+static uint8_t *msxaudio_reserve_adpcm_ram(void)
+{
+    if (!psram_bring_up_once())
+        return NULL;
+    const uint32_t ram_offset = PSRAM_TOTAL_SIZE - MSXAUDIO_RAM_SIZE;
+    if (psram_mgr.next_free > ram_offset)
+        return NULL;
+    psram_mgr.reserved_top = MSXAUDIO_RAM_SIZE; // nothing allocated later may overlap it
+    return (uint8_t *)(PSRAM_BASE_ADDR + ram_offset);
 }
 
 // Builds the chip and attaches the ADPCM RAM. Returns false when the arena is
 // too small, in which case the entry runs without MSX-AUDIO.
 static bool msxaudio_prepare(void)
 {
-    uint8_t *ram = NULL;
-    if (psram_bring_up_once())
-    {
-        const uint32_t ram_offset = PSRAM_TOTAL_SIZE - MSXAUDIO_RAM_SIZE;
-        if (psram_mgr.next_free <= ram_offset)
-        {
-            psram_mgr.reserved_top = MSXAUDIO_RAM_SIZE; // nothing allocated later may overlap it
-            ram = (uint8_t *)(PSRAM_BASE_ADDR + ram_offset);
-        }
-    }
+    uint8_t *ram = msxaudio_reserve_adpcm_ram();
 
     uint8_t *arena = OPLL_borrow_table_memory(MSXAUDIO_ARENA_SIZE);
     if (!arena)

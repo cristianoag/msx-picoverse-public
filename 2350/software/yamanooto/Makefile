@@ -9,7 +9,7 @@
 ######################################################################
 
 # Shared version (can be overridden on the command line)
-VERSION ?= v1.19
+VERSION ?= v1.20
 
 # Paths
 PICO_DIR := pico/yamanooto

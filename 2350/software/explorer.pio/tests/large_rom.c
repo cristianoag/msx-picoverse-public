@@ -755,7 +755,8 @@ static void test_launches(void) {
     // ASC16X-FR must always save, so above 4 MB the FM chips are refused like
     // MSX-MUSIC; the SRAM-cached profiles and plain ASC16X (which only presents
     // the flash) keep the 8 MB ROM.
-    const uint8_t psram_hungry[] = {AUDIO_PROFILE_OPL4_22K, AUDIO_PROFILE_MAKOTO_OPNA, AUDIO_PROFILE_MSX_AUDIO};
+    const uint8_t psram_hungry[] = {AUDIO_PROFILE_OPL4_22K, AUDIO_PROFILE_OPL4_STD, AUDIO_PROFILE_MAKOTO_OPNA, AUDIO_PROFILE_MSX_AUDIO,
+                                    AUDIO_PROFILE_MSX_STEREO};
     for (size_t i = 0; i < sizeof(psram_hungry); i++) {
         reset_launch(8388608UL, 'n', 1);
         records[0].Mapper = MAPPER_ASCII16X_FR;

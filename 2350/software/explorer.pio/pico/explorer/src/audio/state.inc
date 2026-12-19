@@ -49,13 +49,15 @@ static bool sn_audio_selected(void)
 
 // Profiles that answer I/O reads themselves and therefore need /WAIT held on
 // every I/O read cycle (the SN76489 discovery reads, the OPL4 ports, the
-// Makoto status port and the MSX-AUDIO ports).
+// Makoto status port and the MSX-AUDIO / MSX-STEREO ports).
 static bool io_wait_reads_selected(void)
 {
     return ctrl_audio_selection == AUDIO_PROFILE_SN76489_FRANKY ||
-           ctrl_audio_selection == AUDIO_PROFILE_OPL4_22K ||
+           AUDIO_PROFILE_IS_OPL4(ctrl_audio_selection) ||
            ctrl_audio_selection == AUDIO_PROFILE_MAKOTO_OPNA ||
-           ctrl_audio_selection == AUDIO_PROFILE_MSX_AUDIO;
+           ctrl_audio_selection == AUDIO_PROFILE_MSX_AUDIO ||
+           ctrl_audio_selection == AUDIO_PROFILE_MSX_STEREO ||
+           ctrl_audio_selection == AUDIO_PROFILE_AUTO;
 }
 
 static spin_lock_t *dual_psg_lock = NULL;
@@ -153,9 +155,18 @@ typedef enum {
     SYSTEM_AUDIO_PROFILE_MAKOTO,
     SYSTEM_AUDIO_PROFILE_OPL4,
     SYSTEM_AUDIO_PROFILE_MSX_AUDIO,
+    SYSTEM_AUDIO_PROFILE_MSX_STEREO,
+    SYSTEM_AUDIO_PROFILE_AUTO,
 } system_audio_profile_t;
 
-static system_audio_profile_t system_audio_profile = SYSTEM_AUDIO_PROFILE_NONE;
+static void auto_audio_init(void);
+static bool auto_audio_write(uint8_t port, uint8_t data);
+static bool auto_audio_read(uint8_t port, uint8_t *data);
+static void auto_audio_service(void);
+static void auto_memory_write(uint16_t addr, uint8_t data);
+static bool auto_memory_read(uint16_t addr, uint8_t *data);
+
+static volatile system_audio_profile_t system_audio_profile = SYSTEM_AUDIO_PROFILE_NONE;
 
 static OPLL *msx_music_instance = NULL;
 static spin_lock_t *msx_music_lock = NULL;
@@ -217,6 +228,10 @@ static bool __attribute__((noinline)) msxaudio_start(bool core1_owns_io);
 static bool msxaudio_handle_io_write(uint8_t port, uint8_t data);
 static bool msxaudio_handle_io_read(uint8_t port, uint8_t *data);
 static void __attribute__((noinline)) msxaudio_audio_service_buffer(void);
+static bool __attribute__((noinline)) msxstereo_start(bool core1_owns_io);
+static bool __attribute__((noinline)) msxstereo_handle_io_write(uint8_t port, uint8_t data);
+static bool __attribute__((noinline)) msxstereo_handle_io_read(uint8_t port, uint8_t *data);
+static void __attribute__((noinline)) msxstereo_audio_service_buffer(void);
 static inline bool __not_in_flash_func(pio_try_get_io_write)(uint16_t *addr_out, uint8_t *data_out);
 static inline bool __not_in_flash_func(pio_try_get_io_read)(uint16_t *addr_out);
 static inline void __not_in_flash_func(io_read_respond)(bool in_window, uint8_t data);

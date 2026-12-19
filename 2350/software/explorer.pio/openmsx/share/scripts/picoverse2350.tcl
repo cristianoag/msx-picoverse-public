@@ -29,7 +29,9 @@
 #     audio profile chosen in the menu (external SCC/SCC+, MSX-MUSIC with the
 #     FM-PAC BIOS of the UF2, Yamaha SFG-05/SFG-01 with the SFG BIOS of the
 #     UF2, a second PSG, the MoonSound OPL4 with the wave ROM of the UF2, or
-#     MSX-AUDIO with the NMS-1205 BIOS of the UF2); the Nextor SYSTEM entries
+#     MSX-AUDIO with the NMS-1205 BIOS of the UF2, or MSX-STEREO: an MSX-MUSIC
+#     YM2413 on the left and a MSX-AUDIO Y8950 on the right, both through their
+#     I/O ports and with no BIOS); the Nextor SYSTEM entries
 #     as a Sunrise IDE with
 #     their own Nextor kernel, the 1MB memory mapper and MegaRAM; .DSK images
 #     through the hidden Nextor 2.1.4 kernel of the UF2.
@@ -47,7 +49,7 @@
 
 namespace eval picoverse2350 {
 
-variable version "v2.67"
+variable version "v2.68"
 
 # Flash layout, must match pico/explorer/src/core/explorer.h and tool/src/explorer.c.
 # Offsets are relative to the menu ROM (the firmware's flash_rom pointer).
@@ -2839,8 +2841,9 @@ proc on_select {value} {
 # resolve_audio_mode() of the firmware
 proc audio_mode {code profile} {
     if {$profile == 13 && (($code > 0 && $code <= 18) || $code == 22 || $code == 23)} {return sn_franky}
-    if {$profile == 15 && (($code >= 1 && $code <= 8) || $code in {12 13 14 22 10 11 15 16 23})} {return opl4}
+    if {($profile == 15 || $profile == 18) && (($code >= 1 && $code <= 8) || $code in {12 13 14 22 10 11 15 16 23})} {return opl4}
     if {$profile == 17 && (($code >= 1 && $code <= 8) || $code in {12 13 14 22 10 11 15 16 17 18 23})} {return msx_audio}
+    if {$profile == 19 && (($code >= 1 && $code <= 8) || $code in {12 13 14 22 10 11 15 16 17 18 23})} {return msx_stereo}
 	if {$code == 23 && ($profile == 9 || $profile == 10)} {
 		return [expr {$profile == 10 ? "megaram_sccp" : "megaram_scc"}]
 	}
@@ -2988,6 +2991,25 @@ proc audio_devices {mode var_slots var_io} {
           <mem base=\"0xF000\" size=\"0x1000\"/>
           <size>0x1000</size>
         </RAM>"
+		}
+		msx_stereo {
+			# YM2413 on the left and Y8950 on the right, both reached through their
+			# I/O ports only: no BIOS and no memory mapping, so no subslot. openMSX's
+			# MSX-MUSIC device insists on a ROM image (a power of two in size) even
+			# though, without a <mem> entry, it is never mapped.
+			set rom [cache_file "msxstereo_none.rom" [string repeat "\xFF" 0x4000]]
+			append io "<MSX-MUSIC id=\"PicoVerse 2350 MSX-STEREO YM2413\">
+      <io base=\"0x7C\" num=\"2\" type=\"O\"/>
+      <sound><volume>13000</volume><mode>left</mode></sound>
+      <rom><filename>[xml_escape $rom]</filename></rom>
+    </MSX-MUSIC>
+    <MSX-AUDIO id=\"PicoVerse 2350 MSX-STEREO Y8950\">
+      <io base=\"0xC0\" num=\"2\"/>
+      <io base=\"0x0A\" num=\"1\" type=\"O\"/>
+      <type>Philips</type>
+      <sound><volume>12000</volume><mode>right</mode></sound>
+      <sampleram>256</sampleram>
+    </MSX-AUDIO>"
 		}
 		opl4 {
 			set wave [cache_file "yrw801.rom" [read_range $image_file $yrw801_offset 0x200000]]
@@ -3151,7 +3173,7 @@ proc start_record {rec opts} {
 		if {$megaram} {
 			set supported {msx_music megaram_scc megaram_sccp}
 		} else {
-			set supported {scc_ext sccp_ext msx_music dual_psg sfg05 sfg01 sn_franky opl4 msx_audio}
+			set supported {scc_ext sccp_ext msx_music dual_psg sfg05 sfg01 sn_franky opl4 msx_audio msx_stereo}
 		}
 		if {$audio ni $supported} {set audio none}
 		set kernel [cache_file "nextor_dsk.rom" [read_range $image_file $dsk_offset 0x20000]]

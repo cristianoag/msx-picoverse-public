@@ -40,7 +40,7 @@ foreach ($hook in @("msxaudio_start\(service_io_on_core1\)", "return msxaudio_ha
 # The BIOS needs an expanded slot wherever the profile runs: the game-ROM loop
 # restarts through the expanded-slot bootstrap, the Sunrise (Nextor/DSK) and C2
 # loops host the BIOS in their free subslot through the shared BIOS-subslot calls.
-if ((Get-CFunction $firmware "loadrom_external_fm") -notmatch 'if \(msxaudio_bios_slot\)\s*fmpac_wait_for_expanded_bootstrap\(\);') {
+if ((Get-CFunction $firmware "loadrom_external_fm") -notmatch 'if \(msxaudio_bios_slot \|\| ctrl_audio_selection == AUDIO_PROFILE_AUTO\)\s*fmpac_wait_for_expanded_bootstrap\(\);') {
     throw "loadrom_external_fm must run the expanded-slot bootstrap before serving the MSX-AUDIO BIOS"
 }
 foreach ($name in @("loadrom_sunrise_sfg_common", "loadrom_c2_common")) {
@@ -49,7 +49,7 @@ foreach ($name in @("loadrom_sunrise_sfg_common", "loadrom_c2_common")) {
         throw "$name must reach the BIOS subslot through bios_slot_read/bios_slot_write"
     }
 }
-if ($firmware -notmatch 'bool sfg_slot = sfg_audio \|\| msxaudio_audio;\s*msxaudio_bios_slot = msxaudio_audio;') {
+if ($firmware -notmatch 'bool sfg_slot = sfg_audio \|\| msxaudio_audio \|\| auto_audio;\s*msxaudio_bios_slot = msxaudio_audio;') {
     throw "main() must route MSX-AUDIO to the BIOS-subslot loaders and set msxaudio_bios_slot per launch"
 }
 # The chip is only ready once the wait-reads responder exists.

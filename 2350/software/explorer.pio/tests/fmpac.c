@@ -249,7 +249,7 @@ static void test_profiles(void) {
     assert(resolve_audio_mode(17, AUDIO_PROFILE_YM2151_SFG05) == AUDIO_MODE_YM2151_SFG05);
     record.Mapper = MAPPER_PICOAMP;
     assert(record_is_system_rom(&record) && record_disables_psg(&record));
-    for (uint8_t profile = 0; profile <= AUDIO_PROFILE_MAKOTO_OPNA; profile++) {
+    for (uint8_t profile = 0; profile <= AUDIO_PROFILE_AUTO; profile++) {
         assert(audio_profile_is_supported(&record, profile) == (profile == AUDIO_PROFILE_NONE));
         assert(resolve_audio_mode(MAPPER_PICOAMP, profile) == AUDIO_MODE_NONE);
     }
@@ -279,6 +279,8 @@ static void test_profiles(void) {
         bool opl4 = opl4_game || mapper == 10 || mapper == 11 || mapper == 15 || mapper == 16 || mapper == MAPPER_DSK;
         assert(audio_profile_is_supported(&record, AUDIO_PROFILE_OPL4_22K) == opl4);
         assert((resolve_audio_mode(mapper, AUDIO_PROFILE_OPL4_22K) == AUDIO_MODE_OPL4_22K) == opl4);
+        assert(audio_profile_is_supported(&record, AUDIO_PROFILE_OPL4_STD) == opl4);
+        assert((resolve_audio_mode(mapper, AUDIO_PROFILE_OPL4_STD) == AUDIO_MODE_OPL4_22K) == opl4);
         // The Makoto YM2608 answers plain I/O ports: the OPL4 game ROMs plus
         // Sunrise/Carnivore2 SYSTEM ROMs and DSKs; never MegaRAM.
         bool makoto = opl4_game || mapper == 10 || mapper == 11 || (mapper >= 15 && mapper <= 18) || mapper == MAPPER_DSK;
@@ -288,6 +290,15 @@ static void test_profiles(void) {
         // ROMs, Sunrise/Carnivore2 SYSTEM ROMs and DSKs, like the Makoto.
         assert(audio_profile_is_supported(&record, AUDIO_PROFILE_MSX_AUDIO) == makoto);
         assert((resolve_audio_mode(mapper, AUDIO_PROFILE_MSX_AUDIO) == AUDIO_MODE_MSX_AUDIO) == makoto);
+        // MSX-STEREO needs the same two things and no BIOS subslot, so none of
+        // the MSX-AUDIO rules came from the BIOS: the same entries, nothing more.
+        assert(AUDIO_PROFILE_AUTO == 20u);
+        assert(audio_profile_is_supported(&record, AUDIO_PROFILE_AUTO) == opl4);
+        assert((resolve_audio_mode(mapper, AUDIO_PROFILE_AUTO) == AUDIO_MODE_AUTO) == opl4);
+        assert(AUDIO_PROFILE_MSX_STEREO == 19u);
+        assert(audio_profile_is_supported(&record, AUDIO_PROFILE_MSX_STEREO) == makoto);
+        assert((resolve_audio_mode(mapper, AUDIO_PROFILE_MSX_STEREO) == AUDIO_MODE_MSX_STEREO) == makoto);
+        assert(msxaudio_mapper_supported((uint8_t)mapper) == makoto);
     }
     // ASC16X-FR must always save: above 4 MB it is not offered with MSX-MUSIC or
     // the FM chips (no PSRAM for the array next to their cache/sample RAM); the
@@ -297,17 +308,21 @@ static void test_profiles(void) {
     record.Size = 4194304UL;
     assert(audio_profile_is_supported(&record, AUDIO_PROFILE_OPL4_22K));
     assert(audio_profile_is_supported(&record, AUDIO_PROFILE_MSX_AUDIO));
+    assert(audio_profile_is_supported(&record, AUDIO_PROFILE_MSX_STEREO));
     assert(audio_profile_is_supported(&record, AUDIO_PROFILE_MSX_MUSIC));
     record.Size = 8388608UL;
     assert(!audio_profile_is_supported(&record, AUDIO_PROFILE_OPL4_22K));
+    assert(!audio_profile_is_supported(&record, AUDIO_PROFILE_OPL4_STD));
     assert(!audio_profile_is_supported(&record, AUDIO_PROFILE_MAKOTO_OPNA));
     assert(!audio_profile_is_supported(&record, AUDIO_PROFILE_MSX_AUDIO));
+    assert(!audio_profile_is_supported(&record, AUDIO_PROFILE_MSX_STEREO));
     assert(!audio_profile_is_supported(&record, AUDIO_PROFILE_MSX_MUSIC));
     assert(audio_profile_is_supported(&record, AUDIO_PROFILE_SCC_EXTERNAL));
     assert(audio_profile_is_supported(&record, AUDIO_PROFILE_YM2151_SFG05));
     assert(audio_profile_is_supported(&record, AUDIO_PROFILE_SN76489_FRANKY));
     record.Mapper = 12;
     assert(audio_profile_is_supported(&record, AUDIO_PROFILE_OPL4_22K));
+    assert(audio_profile_is_supported(&record, AUDIO_PROFILE_MSX_STEREO));
     assert(audio_profile_is_supported(&record, AUDIO_PROFILE_MSX_MUSIC));
     record.Size = 0;
     record.Mapper = 1;
@@ -319,14 +334,28 @@ static void test_profiles(void) {
         if (profile == AUDIO_PROFILE_OPL4_22K) seen |= 2;
         if (profile == AUDIO_PROFILE_MAKOTO_OPNA) seen |= 4;
         if (profile == AUDIO_PROFILE_MSX_AUDIO) seen |= 8;
+        if (profile == AUDIO_PROFILE_OPL4_STD) seen |= 16;
+        if (profile == AUDIO_PROFILE_MSX_STEREO) seen |= 32;
         assert(profile != 14);
     } while (profile != AUDIO_PROFILE_NONE);
-    assert(seen == 15);
+    assert(seen == 63);
+    // MSX-STEREO is cycled right after MSX-AUDIO and before the list wraps.
+    assert(next_audio_profile(&record, AUDIO_PROFILE_MSX_AUDIO, 1) == AUDIO_PROFILE_MSX_STEREO);
+    assert(next_audio_profile(&record, AUDIO_PROFILE_MSX_STEREO, 1) == AUDIO_PROFILE_NONE);
+    assert(next_audio_profile(&record, AUDIO_PROFILE_MSX_STEREO, -1) == AUDIO_PROFILE_MSX_AUDIO);
+    assert(next_audio_profile(&record, AUDIO_PROFILE_NONE, -1) == AUDIO_PROFILE_MSX_STEREO);
     char label[32];
+    assert(next_audio_profile(&record, AUDIO_PROFILE_NONE, 1) == AUDIO_PROFILE_AUTO);
+    build_audio_text(&record, AUDIO_PROFILE_AUTO, label, sizeof(label));
+    assert(strcmp(label, "AUTO (BETA)") == 0);
     build_audio_text(&record, AUDIO_PROFILE_MSX_AUDIO, label, sizeof(label));
     assert(strcmp(label, "MSX-AUDIO") == 0);
+    build_audio_text(&record, AUDIO_PROFILE_MSX_STEREO, label, sizeof(label));
+    assert(strcmp(label, "MSX-STEREO (BETA)") == 0);
     build_audio_text(&record, AUDIO_PROFILE_OPL4_22K, label, sizeof(label));
-    assert(strstr(label, "OPL4"));
+    assert(strcmp(label, "YMF278B OPL4 (OVERCLOCK)") == 0);
+    build_audio_text(&record, AUDIO_PROFILE_OPL4_STD, label, sizeof(label));
+    assert(strcmp(label, "YMF278B OPL4") == 0);
     build_audio_text(&record, AUDIO_PROFILE_MAKOTO_OPNA, label, sizeof(label));
     assert(strstr(label, "Makoto"));
     build_audio_text(&record, AUDIO_PROFILE_SN76489_FRANKY, label, sizeof(label));
@@ -346,7 +375,8 @@ static void test_profiles(void) {
         AUDIO_PROFILE_SCC, AUDIO_PROFILE_SCC_PLUS, AUDIO_PROFILE_SCC_EXTERNAL, AUDIO_PROFILE_SCC_PLUS_EXTERNAL,
         AUDIO_PROFILE_MEGARAM_SCC, AUDIO_PROFILE_MEGARAM_SCC_PLUS, AUDIO_PROFILE_YM2151_SFG05, AUDIO_PROFILE_YM2151_SFG01,
         AUDIO_PROFILE_YM2151_SFG05_4MHZ, AUDIO_PROFILE_YM2151_SFG01_4MHZ, AUDIO_PROFILE_DUAL_PSG, AUDIO_PROFILE_MSX_MUSIC,
-        AUDIO_PROFILE_SN76489_FRANKY, AUDIO_PROFILE_OPL4_22K, AUDIO_PROFILE_MSX_AUDIO
+        AUDIO_PROFILE_SN76489_FRANKY, AUDIO_PROFILE_OPL4_22K, AUDIO_PROFILE_OPL4_STD, AUDIO_PROFILE_MSX_AUDIO,
+        AUDIO_PROFILE_MSX_STEREO
     };
     record.Mapper = (uint8_t)(MAPPER_DSK | 0x80u);
     cur_is_dsk = 1;

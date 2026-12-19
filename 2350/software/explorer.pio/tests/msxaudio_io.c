@@ -15,7 +15,21 @@ static bool msxaudio_bios_slot;
 static uint8_t msxaudio_subslot_reg;
 static uint8_t *msxaudio_bios_ram;
 static const uint8_t *msxaudio_bios_rom;
-typedef struct { int unused; } external_scc_game_t;
+typedef struct { uint8_t mapper; } external_scc_game_t;
+#define AUDIO_PROFILE_AUTO 20u
+static uint8_t ctrl_audio_selection, auto_reg;
+static void auto_memory_write(uint16_t addr, uint8_t data) {
+    if (addr == 0x7ff6) auto_reg = data;
+}
+static bool auto_memory_read(uint16_t addr, uint8_t *data) {
+    if (addr != 0x7ff6) return false;
+    *data = auto_reg;
+    return true;
+}
+#define mapper_supports_scc_audio(m) ((m) == 3)
+#define auto_scc_write(a,d) ((void)0)
+#define megaram_scc_read(a,d) false
+#define external_scc_read(a,d) false
 static unsigned game_reads, game_writes, sfg_reads, sfg_writes;
 static bool external_scc_game_read(external_scc_game_t *g, uint16_t addr, uint8_t *data) {
     (void)g; (void)addr; game_reads++; *data = 0x77; return true;
@@ -175,7 +189,7 @@ int main(void) {
     msxaudio_bios_ram = ram;
 
     // The game ROM sits in subslot 0 and the BIOS in subslot 1 of an expanded slot.
-    external_scc_game_t game;
+    external_scc_game_t game = {1};
     msxaudio_bios_slot = false;
     game_reads = game_writes = sfg_reads = sfg_writes = 0;
     assert(fm_game_read(&game, 0xFFFF, &d) && d == 0x77 && game_reads == 1); // not expanded: untouched
@@ -205,6 +219,16 @@ int main(void) {
     assert(bios_slot_read(rom, 0x4000, &d) && d == rom[0x4000] && sfg_reads == 1);
     bios_slot_write(0x7000, 0x44);
     assert(sfg_writes == 1 && ram[0] == 0x44);
+
+    // AUTO shares the expanded-slot routing but exposes registers only.
+    ctrl_audio_selection = AUDIO_PROFILE_AUTO;
+    msxaudio_bios_slot = false;
+    fm_game_write(&game, 0xffff, 0x04);
+    assert(!fm_game_read(&game, 0x4000, &d));
+    fm_game_write(&game, 0x7ff6, 0x10);
+    assert(fm_game_read(&game, 0x7ff6, &d) && d == 0x10);
+    assert(fm_game_read(&game, 0x8000, &d) && d == 0x77);
+    assert(sfg_reads == 1 && sfg_writes == 1 && ram[0] == 0x44);
 
     printf("PASS: MSX-AUDIO I/O service answers its own port when a write lands between the drains; BIOS subslot map and expanded-slot routing\n");
     return 0;
