@@ -9,21 +9,21 @@
 # Raspberry Pi Pico firmware header, and packages the executable.      
 ######################################################################
 
-# Toolchain configuration
-CC      := gcc
-ifeq ($(OS),Windows_NT)
-	XXD := $(UTILDIR)/$(XXD)
-	EXE := .exe
-else
-	XXD := xxd
-	EXE :=
-endif
-
 # Directory layout
 SRCDIR  := src
 BINDIR  := build
 DISDIR  := dist
 UTLDIR  := utils
+
+# Toolchain configuration
+CC      := gcc
+ifeq ($(OS),Windows_NT)
+	XXD := $(UTLDIR)/$(XXD)
+	EXE := .exe
+else
+	XXD := xxd
+	EXE :=
+endif
 
 # Build flags
 VERBOSE ?= --verbose
