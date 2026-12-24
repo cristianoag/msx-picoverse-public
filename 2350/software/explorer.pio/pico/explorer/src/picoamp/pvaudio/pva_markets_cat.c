@@ -36,6 +36,7 @@ static const pva_mkt_item_t eu_money[] = {
     { "EURJPY=X", "EUR/JPY", 2 },       { "EURCHF=X", "EUR/CHF", 4 },
     { "GBPUSD=X", "GBP/USD", 4 },       { "JPY=X", "USD/JPY", 2 },
     { "BTC-EUR", "Bitcoin EUR", 0 },    { "ETH-EUR", "Ethereum EUR", 2 },
+    { "XNO-EUR", "Nano EUR", 4 },
     { "BZ=F", "Brent USD/bbl", 2 },         { "CL=F", "WTI USD/bbl", 2 },
     { "TTF=F", "TTF EUR/MWh", 2 },          { "GC=F", "Gold USD/oz", 2 },
     { "SI=F", "Silver USD/oz", 2 },            { "HG=F", "Copper USD/lb", 4 },
