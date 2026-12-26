@@ -848,11 +848,11 @@ static void __not_in_flash_func(yama_flash_program_buffer)(void)
 {
     if (!flash_image)
         return;
-    for (uint8_t index = 0; index < flash_buffer_count; ++index)
-    {
-        yama_flash_materialize_page(flash_buffer_page + index);
+    // A load can be shorter than the buffer and start anywhere in it. Locations
+    // which were not loaded hold 0xFF and leave the flash unchanged.
+    yama_flash_materialize_page(flash_buffer_page);
+    for (uint32_t index = 0; index < YAMA_FLASH_BUFFER_SIZE; ++index)
         flash_image[flash_buffer_page + index] &= flash_buffer[index];
-    }
     (void)yama_save_append(YAMA_SAVE_TYPE_PAGE, flash_buffer_page & ~(YAMA_SAVE_PAGE_SIZE - 1u));
 }
 
