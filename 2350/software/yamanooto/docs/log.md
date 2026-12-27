@@ -1,3 +1,11 @@
+# PicoVerse 2350 Yamanooto v1.21
+
+- Fixed flash saves never being written (msx-picoverse-public#131). `psram_init()` left `DATA_WIDTH` out of the QMI write format, so PSRAM data went out on a single line while reads were quad. The PSRAM self-test failed, `flash_image` stayed `NULL` and every program and erase command was silently ignored.
+- Fixed a `0xF0` data byte being taken as the flash reset command. `yama_flash_write()` now accepts it as data in byte-program and 32-byte buffer-write modes, instead of dropping the byte or the whole buffer. `0xF0` still resets in all other states.
+- Fixed partial write-buffer loads (`0x25` command) losing data (msx-picoverse-public#132). Bytes were stored at their offset inside the 32-byte buffer, but only entries `0` to `count - 1` were programmed, so a load not starting on a 32-byte boundary wrote nothing or only part of the data. `yama_flash_program_buffer()` now programs the whole buffer; locations not loaded hold `0xFF` and leave the flash unchanged.
+- With PSRAM working, the save journal is now used. If the 4 MB journal holds records from another ROM, it is erased at boot, which may take several seconds.
+- Version bumped to v1.21 (top-level and tool Makefiles, and the tool's fallback `APP_VERSION`).
+
 # PicoVerse 2350 Yamanooto v1.20
 
 - Fixed reads of `0xBFFE-0xBFFF` returning the SCC+ mode register instead of the mapped ROM data (msx-picoverse-public#124). The mode register is write-only (as in openMSX), so `yama_mem_read()` no longer intercepts those addresses; the last two bytes of each 8 KB segment read through the bank 3 window are now correct. The `sccMode` write path is unchanged.

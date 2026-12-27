@@ -97,6 +97,7 @@ uint8_t pva_dec_last_fresult(void);
 #define PVA_FN_UDPCLOSE     9u
 #define PVA_FN_UDPSEND      11u
 #define PVA_FN_UDPRCV       12u
+#define PVA_FN_GAME         240u    // the game link (pva_game.c): PicoAmp for Windows only, over the USB cable
 #define PVA_RC_NO_FREE_CONN 9u      // UNAPI ERR_NO_FREE_CONN
 typedef struct pva_esp_slot
 {
@@ -114,6 +115,10 @@ typedef struct pva_esp_slot
     void   (*data)(const uint8_t *p, size_t n);
 } pva_esp_slot_t;
 void pva_esp_register(pva_esp_slot_t *s);
+// the game link (pva_game.c)
+int  pva_game_cmd(const uint8_t *args);
+void pva_game_poll(void);
+bool pva_usb_on(void);
 bool pva_esp_acquire(void);     // take the link (false: no ESP)
 void pva_esp_release(void);
 bool pva_esp_link_open(void);
@@ -123,6 +128,8 @@ bool pva_esp_finished(const pva_esp_slot_t *s);
 void pva_esp_clear(pva_esp_slot_t *s);
 void pva_esp_shorten(pva_esp_slot_t *s, uint32_t ms);
 void pva_esp_io(void);
+bool pva_esp_quiet(void);       // no request on the wire (the link may change transport now)
+
 uint8_t pva_net_conn(void);     // the stream's ESP connection (0 = none)
 uint8_t *pva_net_spare(size_t *size);   // stream RAM the ring does not use
 void   pva_net_lend_tls(bool on);     // a web request borrows the stream's TLS connection (the ESP-01 has one)
@@ -274,6 +281,8 @@ uint16_t pva_web_http(void);
 // settings text, PICOAMP.INI (pva_cfg.c)
 #define PVA_CFG_MAX         1000u   // the MSX reads it in one reply
 void        pva_cfg_load(const char *t, size_t n);
+void        pva_cfg_setup(void);            // its text in the arena (pva_core1_init)
+char       *pva_cfg_buffer(void);           // (PVA_CFG_MAX + 1 bytes to read the file into; NULL before setup)
 const char *pva_cfg_text(size_t *n);
 bool        pva_cfg_get(const char *sk, char *out, size_t size);   // "section.key"
 bool        pva_cfg_set(const char *sk, const char *val);          // false: no room
@@ -340,6 +349,7 @@ void pva_reply_patch16(uint32_t at, uint16_t v);   // a u16 at that place of the
 
 // helpers
 int  pva_kind_from_name(const char *name);   // PVA_DE_xxx or 0
+bool pva_is_m4a(const char *name);          // an .M4A: from the card only (not from a music server)
 void pva_copy_ascii(char *dst, size_t size, const char *src, size_t src_len);
 // the MSX's own accented letters (PVA_C_CHARSET 1): the folding keeps them as Latin-1 (0xC0-0xFF:
 // folding again gives the same); text for the MSX becomes its codes there

@@ -359,7 +359,6 @@ static void header_line(void)
             starts_ci(v, "application/pls") || starts_ci(v, "audio/scpls"))
             body_playlist = true;
         else if (starts_ci(v, "application/vnd.apple.mpegurl") || starts_ci(v, "application/x-mpegurl") ||
-                 starts_ci(v, "audio/aac") || starts_ci(v, "audio/aacp") || starts_ci(v, "audio/x-aac") ||
                  starts_ci(v, "audio/ogg") || starts_ci(v, "application/ogg") || starts_ci(v, "audio/flac") ||
                  starts_ci(v, "audio/mp4") || starts_ci(v, "video/"))
         {

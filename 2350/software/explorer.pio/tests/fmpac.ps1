@@ -55,6 +55,12 @@ foreach ($name in @("handle_konamiscc_write", "handle_konami_write", "handle_asc
     "loadrom_fmpac")) {
     $code += (Get-CFunction $firmware $name) + "`n"
 }
+$code += [regex]::Match($firmware, 'enum manbow2_flash_state \{[^}]*\};').Value + "`n"
+$code += (Get-CType "manbow2_ctx_t") + "`n"
+$code += (Get-CType "external_scc_game_t") + "`n"
+foreach ($name in @("external_scc_game_init", "external_scc_game_read")) {
+    $code += (Get-CFunction $firmware $name) + "`n"
+}
 foreach ($name in @("record_is_system_rom", "record_is_sunrise_system_rom", "record_disables_psg",
     "record_supports_scc_audio", "record_supports_external_scc_audio",
     "record_supports_dual_psg", "record_supports_msx_music", "record_supports_opl4_game", "record_supports_opl4", "record_supports_makoto", "record_supports_msxaudio", "audio_profile_is_supported",

@@ -463,7 +463,7 @@ static int radio_fetch(uint8_t level, uint8_t parent, const char *title, const c
     char path[300];
     uint8_t k = level == V_COUNTRIES ? PVA_DIRQ_COUNTRIES : PVA_DIRQ_STATIONS;
     if (k == PVA_DIRQ_COUNTRIES) snprintf(path, sizeof path, "/json/countries?hidebroken=true&order=name");
-    else snprintf(path, sizeof path, "/json/stations/search?%s&codec=MP3&hidebroken=true&limit=60", query);
+    else snprintf(path, sizeof path, "/json/stations/search?%s&hidebroken=true&limit=60", query);
     int r = pva_dir_start(k, path);
     if (k == PVA_DIRQ_STATIONS) { snprintf(st_query, sizeof st_query, "%s", query); st_offset = 0; }
     if (r != PVA_OK) { dstate = PVA_DIRS_FAILED; derr = PVA_NERR_NOWIFI; status_dirty = true; return r; }
@@ -482,7 +482,7 @@ static int radio_more(void)
 {
     char path[300];
     uint16_t off = (uint16_t)(st_offset + PAGE_STATIONS);
-    snprintf(path, sizeof path, "/json/stations/search?%s&codec=MP3&hidebroken=true&limit=%u&offset=%u",
+    snprintf(path, sizeof path, "/json/stations/search?%s&hidebroken=true&limit=%u&offset=%u",
              st_query, (unsigned)PAGE_STATIONS, (unsigned)off);
     int r = pva_dir_more(path);
     if (r != PVA_OK) return r;
@@ -1242,9 +1242,9 @@ static int cmd_fav_del(void)
 static int cmd_cfg_load(void)
 {
     char fp[PATH_MAX_LEN + 8];
-    static char t[PVA_CFG_MAX + 1];
+    char *t = pva_cfg_buffer();             // (read straight into the settings' own text)
     UINT got = 0;
-    if (mounted || do_mount())
+    if (t && (mounted || do_mount()))
     {
         fs_refresh();
         fatfs_path(fp, sizeof fp, CFG_FILE);
@@ -1256,7 +1256,7 @@ static int cmd_cfg_load(void)
             if (fr != FR_OK) got = 0;
         }
     }
-    pva_cfg_load(t, got);
+    pva_cfg_load(t ? t : "", got);
     pva_art_recount();
     pva_clock_enable();
     alarm_apply();
@@ -2725,6 +2725,7 @@ static int execute(uint8_t code)
         case PVA_C_PIC_DIR: case PVA_C_PIC_NAMES: case PVA_C_PIC_SHOW: case PVA_C_PIC_GET: case PVA_C_PIC_CLOSE: case PVA_C_PIC_COVER:
             args[PVA_ARGS_SIZE - 1] = 0;
             return pva_pics_cmd(code, args, strlen((const char *)args));
+        case PVA_C_GAME:      return pva_game_cmd(args);
         case PVA_C_PLAY_INDEX: return cmd_play_index();
         case PVA_C_PLAY_PATH: return cmd_play_path();
         case PVA_C_PLAY_URL:  return cmd_play_url();
@@ -2807,6 +2808,12 @@ static int execute(uint8_t code)
             pva_msx_chars = args[0] == 1;
             status_dirty = true;
             return PVA_OK;
+        case PVA_C_APP:
+            if (args[0] != 1) return PVA_E_ARGS;
+            if (!pva_app_switch(args[0], false)) return PVA_E_STATE;
+            stop_playback();
+            pva_app_switch(args[0], true);
+            return PVA_OK;
         case PVA_C_BALANCE:
             if (link_remote) { user_balance = args[0] > 100 ? 100 : args[0]; return PVA_OK; }
             balance = args[0] > 100 ? 100 : args[0];
@@ -2822,6 +2829,9 @@ static int execute(uint8_t code)
             return PVA_E_UNKNOWN;
     }
 }
+
+// (the firmware's own, when it holds PicoTube too)
+__attribute__((weak)) bool pva_app_switch(uint8_t to, bool go) { (void)to; (void)go; return false; }
 
 static void publish_status(void);
 
@@ -2999,6 +3009,7 @@ void pva_core1_init(void)
     // whose arena's last 46 KB are the covers' (online)
     size_t news_keep = PVA_NEWS_KEEP;
     bool net_ok = pva_net_init(news_keep);
+    pva_cfg_setup();                    // (the settings' text: from the stream RAM's spare part)
     pva_viz_init();                     // takes some of the stream RAM; before the directory
     if (net_ok && news_keep) pva_news_init(news_keep);
     if (net_ok && !pva_web_init()) pva_log("web: no memory");
@@ -3164,6 +3175,7 @@ bool pva_core1_poll(void)
         uint8_t g = pva_art_gen();
         pva_art_poll();                 // a cover in the making: a step
         pva_pics_poll();                // a picture in the making: about 2 ms
+        pva_game_poll();                // the game link's requests (the cable)
         if (g != pva_art_gen()) status_dirty = true;
     }
     pva_win[PVA_R_WHERE] = PVA_W_STATUS;

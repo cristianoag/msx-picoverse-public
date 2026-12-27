@@ -56,9 +56,26 @@ try {
         (Join-Path $engine "tests\host_hal.c"), (Join-Path $engine "tests\host_esp.c"),
         (Join-Path $fatfs "ff15\source\ff.c"), (Join-Path $fatfs "ff15\source\ffunicode.c"),
         (Join-Path $fatfs "ff15\source\ffsystem.c"))
+    # (the USB cable to PicoAmp for Windows is not part of Explorer's build)
     $sources += Get-ChildItem -LiteralPath $engine -Filter "*.c" |
-        Where-Object { $_.Name -ne "pva_hal_pico.c" } | ForEach-Object { $_.FullName }
+        Where-Object { $_.Name -notin @("pva_hal_pico.c", "pva_usb.c", "pva_usb_pico.c") } | ForEach-Object { $_.FullName }
     $sources += Join-Path $engine "tjpgd\tjpgd.c"
+    # Helix AAC (its plain-C paths), built apart: it has its own assembly.h, whose MSVC inline asm
+    # is picked under _WIN32, so its portable arithmetic is force-included instead.
+    $aacLines = Get-Content -LiteralPath (Join-Path $engine "helixaac\assembly.h")
+    if ($aacLines.Count -lt 636 -or $aacLines[502] -notmatch 'defined\(ARDUINO\)' -or $aacLines[607] -notmatch '^#else') {
+        throw "Cannot find Helix AAC portable arithmetic"
+    }
+    $aacPortable = Join-Path $work "helixaac-portable.h"
+    [IO.File]::WriteAllText($aacPortable, "#pragma once`n#define _ASSEMBLY_H`n#include <stdint.h>`n" +
+        (($aacLines[503..606] + $aacLines[613..635]) -join "`n") + "`n")
+    $aacObjects = @()
+    foreach ($f in Get-ChildItem -LiteralPath (Join-Path $engine "helixaac") -Filter "*.c") {
+        $o = Join-Path $work ("aac_" + $f.BaseName + ".o")
+        & $CC -std=gnu11 -O1 -w -DARDUINO -include $aacPortable -I (Join-Path $engine "helixaac") -c $f.FullName -o $o
+        if ($LASTEXITCODE -ne 0) { throw "Helix AAC compilation failed: $($f.Name)" }
+        $aacObjects += $o
+    }
     $sources += Get-ChildItem -LiteralPath $mp3 -Filter "*.c" | ForEach-Object { $_.FullName }
     $exe = Join-Path $work "picoamp-test.exe"
     # Compile Helix's own portable arithmetic on the host instead of MSVC assembly.
@@ -87,8 +104,8 @@ static inline void *memmem(const void *h, size_t hl, const void *n, size_t nl)
     & $CC -std=gnu11 -O0 -Wall -Wextra -Wno-unused-parameter -Wno-sign-compare -DPVA_HOST `
         -include $portable -include $compat `
         -DMPDEC_ALLOCATOR=pv_mp3_alloc -include (Join-Path $src "picoamp\mp3_alloc_dispatch.h") `
-        -I $src -I $engine -I (Join-Path $engine "tjpgd") -I (Join-Path $fatfs "include") -I (Join-Path $fatfs "ff15\source") -I $mp3 `
-        @sources -lm -o $exe
+        -I $src -I $engine -I (Join-Path $engine "tjpgd") -I (Join-Path $engine "helixaac") -I (Join-Path $fatfs "include") -I (Join-Path $fatfs "ff15\source") -I $mp3 `
+        @sources @aacObjects -lm -o $exe
     if ($LASTEXITCODE -ne 0) { throw "PicoAmp engine test compilation failed" }
     Push-Location $work
     try {
@@ -112,10 +129,10 @@ static inline void *memmem(const void *h, size_t hl, const void *n, size_t nl)
     $firmware = [IO.File]::ReadAllBytes((Join-Path $pico "build\explorer.bin"))
     $menu = [IO.File]::ReadAllBytes((Join-Path $root "msx\dist\menu.rom"))
     $player = [IO.File]::ReadAllBytes($rom)
-    # PICOAMP.ROM of upstream main acb93df (v1.8 release 5f6083f plus the clock-bars fix), Jzzy-dev/msx-picoplay-picoamp
-    $releaseSha = "9D06F5C384E32E7655CD8E2EDF615016AFADC0F5767B713B219E9CDC17D8F0A7"
+    # PICOAMP.ROM of upstream release 1.17 (tag 1.17, 3941f68), Jzzy-dev/msx-picoplay-picoamp
+    $releaseSha = "B65B9BF5B92E3DC1D7C68B3DF7B9A8A503C46CAA7948B8AFAB2AD0BC953547D2"
     if ((Get-FileHash -LiteralPath $rom -Algorithm SHA256).Hash -ne $releaseSha) {
-        throw "resources\PICOAMP.ROM is not the PicoAmp 1.8 ROM"
+        throw "resources\PICOAMP.ROM is not the PicoAmp 1.17 ROM"
     }
     $external = New-Object byte[] 8192
     $external[0] = 65; $external[1] = 66; $external[2] = 16; $external[3] = 64; $external[16] = 201
@@ -150,7 +167,7 @@ static inline void *memmem(const void *h, size_t hl, const void *n, size_t nl)
             $offset = [BitConverter]::ToUInt32($image, $pos + 76)
             if ($mapper -eq 24) {
                 $found++
-                $label = "PicoAmp 1.8 by Jzzy"
+                $label = "PicoAmp 1.17 by Jzzy"
                 if ($size -ne 65536 -or [Text.Encoding]::ASCII.GetString($image, $pos, $label.Length) -ne $label -or $image[$pos + $label.Length] -ne 0) {
                     throw "Invalid PicoAmp record"
                 }

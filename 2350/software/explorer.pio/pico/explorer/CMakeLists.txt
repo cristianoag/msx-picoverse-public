@@ -107,6 +107,7 @@ set(EXPLORER_SOURCES
     src/picoamp/pvaudio/pva_art_defaults.c
     src/picoamp/pvaudio/pva_pics.c
     src/picoamp/pvaudio/pva_cover.c
+    src/picoamp/pvaudio/pva_game.c
     src/picoamp/pvaudio/tjpgd/tjpgd.c
     src/picoamp/pvaudio/pva_hal_pico.c
     src/bus/msx_bus.pio
@@ -165,6 +166,14 @@ set_source_files_properties(
 add_subdirectory(lib/no-OS-FatFS-SD-SDIO-SPI-RPi-Pico/src build)
 add_subdirectory(lib/picomp3lib/src picomp3lib_build)
 
+# Helix fixed-point AAC decoder (src/picoamp/pvaudio/helixaac: AAC-LC, ADTS and .M4A); its
+# memory is the MP3 decoder's pool (helix_malloc in pva_decode.c)
+file(GLOB HELIXAAC_SRC ${CMAKE_CURRENT_LIST_DIR}/src/picoamp/pvaudio/helixaac/*.c)
+add_library(helixaac STATIC ${HELIXAAC_SRC})
+target_include_directories(helixaac PUBLIC ${CMAKE_CURRENT_LIST_DIR}/src/picoamp/pvaudio/helixaac)
+target_compile_definitions(helixaac PRIVATE ARDUINO=1)
+target_compile_options(helixaac PRIVATE -O2 -w)
+
 set_source_files_properties(${CMAKE_CURRENT_LIST_DIR}/lib/picomp3lib/src/buffers.c PROPERTIES
     COMPILE_DEFINITIONS "MPDEC_ALLOCATOR=pv_mp3_alloc"
     COMPILE_OPTIONS "-include;${CMAKE_CURRENT_LIST_DIR}/src/picoamp/mp3_alloc_dispatch.h")
@@ -186,7 +195,7 @@ target_link_libraries(explorer
     hardware_watchdog
     pico_audio_i2s
     picomp3lib
-    hardware_dma
+    helixaac
     hardware_pio
     tinyusb_board
         )

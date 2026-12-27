@@ -2,3 +2,7 @@ host_pva
 buffers.o
 pva_test.img
 hostinc/
+game_e2e
+game_e2e_picoamp.txt
+usb_e2e
+usb_e2e_picoamp.txt

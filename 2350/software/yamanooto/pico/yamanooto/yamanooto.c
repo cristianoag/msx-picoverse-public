@@ -337,6 +337,7 @@ static bool __no_inline_not_in_flash_func(psram_init)(void)
         (QMI_M0_WFMT_ADDR_WIDTH_VALUE_Q << QMI_M0_WFMT_ADDR_WIDTH_LSB) |
         (QMI_M0_WFMT_SUFFIX_WIDTH_VALUE_Q << QMI_M0_WFMT_SUFFIX_WIDTH_LSB) |
         (QMI_M0_WFMT_DUMMY_WIDTH_VALUE_Q << QMI_M0_WFMT_DUMMY_WIDTH_LSB) |
+        (QMI_M0_WFMT_DATA_WIDTH_VALUE_Q << QMI_M0_WFMT_DATA_WIDTH_LSB) |
         (QMI_M0_WFMT_PREFIX_LEN_VALUE_8 << QMI_M0_WFMT_PREFIX_LEN_LSB) |
         (QMI_M0_WFMT_SUFFIX_LEN_VALUE_NONE << QMI_M0_WFMT_SUFFIX_LEN_LSB);
     qmi_hw->m[1].wcmd = (0x38u << QMI_M0_WCMD_PREFIX_LSB);
@@ -847,17 +848,18 @@ static void __not_in_flash_func(yama_flash_program_buffer)(void)
 {
     if (!flash_image)
         return;
-    for (uint8_t index = 0; index < flash_buffer_count; ++index)
-    {
-        yama_flash_materialize_page(flash_buffer_page + index);
+    // A load can be shorter than the buffer and start anywhere in it. Locations
+    // which were not loaded hold 0xFF and leave the flash unchanged.
+    yama_flash_materialize_page(flash_buffer_page);
+    for (uint32_t index = 0; index < YAMA_FLASH_BUFFER_SIZE; ++index)
         flash_image[flash_buffer_page + index] &= flash_buffer[index];
-    }
     (void)yama_save_append(YAMA_SAVE_TYPE_PAGE, flash_buffer_page & ~(YAMA_SAVE_PAGE_SIZE - 1u));
 }
 
 static void __not_in_flash_func(yama_flash_write)(uint32_t faddr, uint8_t data)
 {
-    if (data == 0xF0u)
+    // 0xF0 is the reset command, except where the device expects a data byte.
+    if (data == 0xF0u && flash_state != YAMA_FLASH_PROGRAM && flash_state != YAMA_FLASH_BUFFER_DATA)
     {
         flash_state = YAMA_FLASH_READ;
         return;

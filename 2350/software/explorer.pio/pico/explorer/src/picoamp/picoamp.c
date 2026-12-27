@@ -1,6 +1,6 @@
-// PicoAmp integration for Explorer. ROM and engine 0.21 from
-// Jzzy-dev/msx-picoplay-picoamp, main acb93df (PicoAmp 1.8: Network folders, Sonos rooms,
-// lyrics, accented text, pictures and covers; release 1.8 is 5f6083f plus the clock-bars fix).
+// PicoAmp integration for Explorer. ROM and engine 0.26 from
+// Jzzy-dev/msx-picoplay-picoamp, release 1.17 (tag 1.17, 3941f68: AAC and M4A decoding,
+// the game link, Network folders, Sonos rooms, lyrics, pictures and covers).
 // Licensed under CC BY-NC-SA 4.0, like the upstream PicoVerse Audio Engine.
 
 #include <stdio.h>
@@ -51,6 +51,10 @@ static void __not_in_flash_func(esp_rx_irq)(void)
 }
 
 bool pva_hal_net_present(void) { return wifi_enabled; }
+
+// The game link and the USB cable to PicoAmp for Windows need a TinyUSB device stack; Explorer's
+// USB port is the host for storage, so the engine always uses the ESP-01 here.
+bool pva_usb_on(void) { return false; }
 
 bool pva_hal_net_open(void)
 {

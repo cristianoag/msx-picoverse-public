@@ -58,4 +58,18 @@ void pva_core1_init(void);
 bool pva_core1_poll(void);
 bool pva_core1_busy(void);      // true while playing
 
+// PicoTube in the same firmware (PVA_C_APP): the firmware's, else false (none).
+// go false: only whether it is there; true: the restart as PicoTube (after a short time)
+bool     pva_app_switch(uint8_t to, bool go);
+
+// the ESP over a USB cable (pva_usb.c): PicoAmp for Windows answers as the ESP would;
+// the firmware polls it and sends the engine's requests there while it is on
+bool     pva_usb_on(void);                              // the requests go over the cable
+void     pva_usb_poll(uint32_t now);                    // hello, answer, switch (now: ms)
+extern uint32_t pva_usb_switches;
+void     pva_usb_hal_poll(void);                        // the USB side (TinyUSB's CDC device; a pty in tests)
+bool     pva_usb_hal_connected(void);                   // the PC has the port open (DTR)
+size_t   pva_usb_hal_write(const uint8_t *p, size_t n);
+size_t   pva_usb_hal_read(uint8_t *p, size_t n);
+
 #endif

@@ -17,17 +17,32 @@
 #include <string.h>
 #include "pva_internal.h"
 
-static char   text[PVA_CFG_MAX + 1];
+// (the text lives in the stream RAM's spare part (else the arena), from pva_cfg_setup: the
+// firmware's static RAM is short, and the arena's last 46 KB are the covers'; until then
+// an empty one that takes nothing)
+static char   empty[1];
+static char  *text = empty;
+static size_t cap;              // its room (PVA_CFG_MAX once set up)
 static size_t len;
 static uint8_t gen;
 
 const char *pva_cfg_text(size_t *n) { *n = len; return text; }
 uint8_t     pva_cfg_gen(void) { return gen; }
 
+void pva_cfg_setup(void)
+{
+    if (cap) return;
+    char *b = pva_net_spare_take(PVA_CFG_MAX + 1u);
+    if (!b) b = pva_alloc(PVA_CFG_MAX + 1u);
+    if (b) { text = b; cap = PVA_CFG_MAX; len = 0; text[0] = 0; }
+}
+
+char *pva_cfg_buffer(void) { return cap ? text : NULL; }
+
 void pva_cfg_load(const char *t, size_t n)
 {
-    if (n > PVA_CFG_MAX) n = PVA_CFG_MAX;
-    memcpy(text, t, n);
+    if (n > cap) n = cap;
+    memmove(text, t, n);
     len = n;
     text[len] = 0;
     // a NUL in the file ends it
@@ -119,7 +134,7 @@ bool pva_cfg_get(const char *sk, char *out, size_t size)
 // put 'ins' (n bytes) at 'at', replacing 'cut' bytes
 static bool splice(size_t at, size_t cut, const char *ins, size_t n)
 {
-    if (len - cut + n > PVA_CFG_MAX) return false;
+    if (len - cut + n > cap) return false;
     memmove(text + at + n, text + at + cut, len - at - cut + 1);
     memcpy(text + at, ins, n);
     len = len - cut + n;

@@ -152,6 +152,23 @@ int host_esp_load_audio(const char *mp3_path)
     return 0;
 }
 
+// the /aac station's sound: ADTS frames (an .aac file)
+static uint8_t *asrc;
+static size_t   asrc_len;
+int host_esp_load_aac(const char *path)
+{
+    FILE *f = fopen(path, "rb");
+    if (!f) return -1;
+    fseek(f, 0, SEEK_END);
+    long n = ftell(f);
+    fseek(f, 0, SEEK_SET);
+    free(asrc);
+    asrc = malloc((size_t)n);
+    asrc_len = fread(asrc, 1, (size_t)n, f);
+    fclose(f);
+    return 0;
+}
+
 // ---------------- byte queues ----------------
 typedef struct { uint8_t *b; size_t len, cap; } bq_t;
 static void bq_put(bq_t *q, const void *p, size_t n)
@@ -195,6 +212,7 @@ typedef struct
     int      kind;              // 0 none, 1 icy, 2 plain, 3 fixed body (headers+body in out already)
     uint32_t metaint, until_meta, title_no, meta_count;
     size_t   src_pos;
+    bool     aac;                       // (/aac: the AAC source's ADTS frames)
     uint32_t body_sent;
     double   credit;
     bool     closed;            // server closed (after the data in 'out')
@@ -1185,7 +1203,16 @@ static void serve(conn_t *c)
         return;
     }
     if (r1 && !strcmp(path, "/logo.txt")) { host_esp_logo_gets++; http_reply(c, "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\n\r\n", "<html>a page, no picture</html>"); return; }
-    if (r1 && !strcmp(path, "/aac")) { http_reply(c, "HTTP/1.1 200 OK\r\nContent-Type: audio/aacp\r\n\r\n", "xxxx"); return; }
+    if (r1 && !strcmp(path, "/aac"))
+    {
+        // an AAC+ station: ADTS frames, no titles
+        const char *hd = "HTTP/1.0 200 OK\r\nContent-Type: audio/aacp\r\nicy-name: Cafe AAC\r\n\r\n";
+        bq_put(&c->out, hd, strlen(hd));
+        c->kind = 2;
+        c->aac = true;
+        return;
+    }
+    if (r1 && !strcmp(path, "/ogg")) { http_reply(c, "HTTP/1.1 200 OK\r\nContent-Type: audio/ogg\r\n\r\n", "OggS"); return; }
     http_reply(c, "HTTP/1.1 404 Not Found\r\nContent-Type: text/html\r\n\r\n", "<html>no</html>");
 }
 
@@ -1294,9 +1321,11 @@ static void gen(conn_t *c, uint32_t ms)
                 c->until_meta = c->metaint;
                 continue;
             }
-            if (!src_len) { c->closed = true; break; }      // (no sound loaded)
-            tmp[o++] = src[c->src_pos];
-            c->src_pos = (c->src_pos + 1) % src_len;
+            const uint8_t *S = c->aac ? asrc : src;
+            size_t SL = c->aac ? asrc_len : src_len;
+            if (!SL) { c->closed = true; break; }           // (no sound loaded)
+            tmp[o++] = S[c->src_pos];
+            c->src_pos = (c->src_pos + 1) % SL;
             c->body_sent++;
             if (c->metaint) c->until_meta--;
             if (host_esp_stall_at && c->body_sent == host_esp_stall_at) { c->stall_until = now_ms + host_esp_stall_ms; host_esp_stall_at = 0; break; }

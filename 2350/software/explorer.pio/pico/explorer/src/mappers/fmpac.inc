@@ -65,8 +65,8 @@ void __no_inline_not_in_flash_func(loadrom_fmpac)(uint32_t offset, bool cache_en
 
     uint8_t bank8_regs[4] = {0, 1, 2, 3};
     uint8_t ascii16_regs[2] = {0, 1};
-    uint16_t neo8_regs[6] = {0, 1, 2, 3, 4, 5};
-    uint16_t neo16_regs[3] = {0, 1, 2};
+    uint16_t neo8_regs[6] = {0};
+    uint16_t neo16_regs[3] = {0};
     uint16_t ascii16x_regs[2] = {0, 0};
 
     // ASCII8 (RomAscii8kB) resets all switchable 8 KB windows to block 0.

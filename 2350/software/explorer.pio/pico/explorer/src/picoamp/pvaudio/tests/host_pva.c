@@ -27,6 +27,7 @@ extern bool host_audio_muted, host_audio_unlimited;
 extern void (*host_audio_sink)(const int16_t *pcm, uint32_t frames, uint32_t rate);
 // simulated ESP (host_esp.c)
 int  host_esp_load_audio(const char *mp3_path);
+int  host_esp_load_aac(const char *path);
 void host_esp_reset(void);
 int  host_esp_open_conns(void);
 bool host_esp_owned(void);
@@ -242,6 +243,10 @@ static void build_image(void)
     put_file("0:/MUSIC/readme.txt", "tone.wav");
     put_file("0:/MUSIC/._long.mp3", "tone.wav");
     put("0:/SYMBOS/SYM.COM", "x", 1);
+    f_mkdir("0:/SYMBOS/AAC");
+    put_file("0:/SYMBOS/AAC/Sine.aac", "sine.aac");
+    put_file("0:/SYMBOS/AAC/Tagged.m4a", "tagged.m4a");
+    put_file("0:/SYMBOS/AAC/Fast.M4A", "fast.m4a");
     {
         const char *r = "#EXTM3U\r\n#EXTINF:-1,Test FM\r\nhttp://radio.test/stream.mp3\r\n#EXTINF:-1,Secure Radio\r\nhttps://secure.test/stream.mp3\r\n";
         put("0:/SYMBOS/RADIO.M3U", r, strlen(r));
@@ -295,6 +300,8 @@ int main(int argc, char **argv)
         char sp[300];
         snprintf(sp, sizeof sp, "%s/cbr128_v23.mp3", assets);
         host_esp_load_audio(sp);
+        snprintf(sp, sizeof sp, "%s/radio.aac", assets);
+        host_esp_load_aac(sp);
     }
 
     {
@@ -792,7 +799,7 @@ int main(int argc, char **argv)
 
     printf("[stream errors]\n");
     struct { const char *u; uint8_t nerr; uint16_t http; const char *what; } errs[] = {
-        { "http://radio.test/aac", PVA_NERR_FORMAT, 200, "AAC refused" },
+        { "http://radio.test/ogg", PVA_NERR_FORMAT, 200, "Ogg refused" },
         { "http://radio.test/missing", PVA_NERR_HTTP, 404, "404" },
         { "http://nowhere.test/x.mp3", PVA_NERR_DNS, 0, "unknown host" },
         { "http://radio2.test:9999/live", PVA_NERR_CONNECT, 0, "connection refused" },
@@ -1008,7 +1015,7 @@ int main(int argc, char **argv)
               "countries (UTF-8 escape folded, empty one left out, station counts)");
         CHECK(cmd_u16(PVA_C_DIR_ENTER, 4) == PVA_E_BUSY, "The Netherlands: BUSY");
         WAIT_LIST(10000);
-        CHECK(strstr(host_esp_last_api, "country=The%20Netherlands&countryExact=true") && strstr(host_esp_last_api, "codec=MP3") &&
+        CHECK(strstr(host_esp_last_api, "country=The%20Netherlands&countryExact=true") && !strstr(host_esp_last_api, "codec=") &&
               strstr(host_esp_last_api, "hidebroken=true"), "query %s", host_esp_last_api);
         CHECK(cmd_str(PVA_C_DIR_OPEN, "") == PVA_OK && !strcmp((char *)reply + 2, "/Internet radio/By country/The Netherlands"), "'%s'", reply + 2);
         n = list_dir((uint16_t)(reply[0] | (reply[1] << 8)));
@@ -1029,8 +1036,8 @@ int main(int argc, char **argv)
         cmd_str(PVA_C_DIR_OPEN, "");
         n = list_dir((uint16_t)(reply[0] | (reply[1] << 8)));
         for (int i = 0; i < n; i++) printf("    %d %-30s %u\n", ents[i].type, ents[i].name, (unsigned)ents[i].size);
-        CHECK(n == 4 && find(n, "Radio Two Live") == 1 && find(n, "Secure Jazz") == 3 && ents[3].size == 192 &&
-              find(n, "Cafe AAC") < 0 && find(n, "Broken FM") < 0, "MP3 stations only, broken ones left out");
+        CHECK(n == 5 && find(n, "Radio Two Live") == 1 && find(n, "Secure Jazz") == 4 && ents[4].size == 192 &&
+              find(n, "Cafe AAC") == 3 && find(n, "Broken FM") < 0, "MP3 and AAC stations, broken ones left out");
         CHECK(req0 < host_esp_requests && host_esp_open_conns() == 0 && !host_esp_owned(), "no connection left, link handed back");
 
         printf("[playing from the directory]\n");
@@ -1038,9 +1045,9 @@ int main(int argc, char **argv)
         CHECK(cmd_u16(PVA_C_PLAY_INDEX, 1) == PVA_OK, "play 'Radio Two Live'");
         run_ms(4000);
         read_status();
-        CHECK(st[PVA_ST_STATE] == PVA_STATE_PLAYING && (st[PVA_ST_FLAGS] & PVA_F_STREAM) && st16(PVA_ST_PL_COUNT) == 3 && st16(PVA_ST_PL_POS) == 0 &&
+        CHECK(st[PVA_ST_STATE] == PVA_STATE_PLAYING && (st[PVA_ST_FLAGS] & PVA_F_STREAM) && st16(PVA_ST_PL_COUNT) == 4 && st16(PVA_ST_PL_POS) == 0 &&
               st[PVA_ST_PL_KIND] == 2 && !strcmp(ststr(PVA_ST_ALBUM), "Radio Two Live"),
-              "plays, play list = the 3 stations, station '%s'", ststr(PVA_ST_ALBUM));
+              "plays, play list = the 4 stations, station '%s'", ststr(PVA_ST_ALBUM));
         CHECK(host_esp_clicks == c0 + 1 && strstr(host_esp_last_click, "52543be04c01"), "click counted (%s)", host_esp_last_click);
         CHECK(cmd(PVA_C_NEXT, NULL, 0) == PVA_OK, "next station");
         run_ms(4000);
@@ -1844,7 +1851,7 @@ int main(int argc, char **argv)
               strstr(host_esp_last_api, "order=clickcount&reverse=true"), "the list came from a mirror (Content-Length reply)");
         cmd_str(PVA_C_DIR_OPEN, "");
         n = list_dir((uint16_t)(reply[0] | (reply[1] << 8)));
-        CHECK(n == 8 && find(n, "Long URL") < 0 && find(n, "HLS One") < 0, "top: %d stations (HLS and over-long address left out)", n - 1);
+        CHECK(n == 9 && find(n, "Long URL") < 0 && find(n, "HLS One") < 0 && find(n, "Cafe AAC") > 0, "top: %d stations (AAC in; HLS and over-long address left out)", n - 1);
         host_esp_api_down = false;
         host_esp_api_all_down = true;
         cmd_u16(PVA_C_DIR_ENTER, 0);                // home
@@ -2829,6 +2836,64 @@ int main(int argc, char **argv)
     run_ms(100);
     CHECK(host_esp_open_conns() == 0 && !host_esp_owned() && host_esp_opens == host_esp_closes,
           "no ESP connection left open (%u opened, %u closed, %d open)", host_esp_opens, host_esp_closes, host_esp_open_conns());
+    host_audio_unlimited = true;
+
+    printf("[AAC]\n");
+    host_audio_unlimited = false;
+    host_audio_sink = sink;
+    cmd_u8(PVA_C_VOLUME, 80);
+    read_status();
+    if (st[PVA_ST_FLAGS] & PVA_F_MUTED) cmd_u8(PVA_C_MUTE, 2);
+    {
+        CHECK(cmd_str(PVA_C_DIR_OPEN, "/SYMBOS/AAC") == PVA_OK, "the AAC folder");
+        int na = list_dir((uint16_t)(reply[0] | (reply[1] << 8)));
+        CHECK(na == 4 && find(na, "Sine.aac") > 0 && find(na, "Tagged.m4a") > 0 && find(na, "Fast.M4A") > 0 && ents[find(na, "Tagged.m4a")].type == PVA_DE_MP3,
+              "AAC and M4A listed as songs (%d)", na);
+        struct { const char *p, *title; unsigned total, rate10, ch, seek; } t[] = {
+            { "/SYMBOS/AAC/Tagged.m4a", "Tagged M4A", 12, 4800, 2, 6 },     // (its tables at its end, a cover)
+            { "/SYMBOS/AAC/Sine.aac", "Sine", 20, 4410, 2, 10 },             // (ADTS)
+            { "/SYMBOS/AAC/Fast.M4A", "Fast", 8, 2205, 1, 4 },               // (mono, its tables first)
+        };
+        for (unsigned i = 0; i < sizeof t / sizeof t[0]; i++)
+        {
+            uint32_t pl0 = host_audio_frames;
+            CHECK(cmd_str(PVA_C_PLAY_PATH, t[i].p) == PVA_OK, "play %s", t[i].p);
+            sink_level();
+            run_ms(2000);
+            read_status();
+            uint32_t got = host_audio_frames - pl0;
+            CHECK(st[PVA_ST_STATE] == PVA_STATE_PLAYING && !strcmp(ststr(PVA_ST_TITLE), t[i].title) &&
+                  st16(PVA_ST_TOTAL) + 1u >= t[i].total && st16(PVA_ST_TOTAL) <= t[i].total + 1u && st16(PVA_ST_RATE) == t[i].rate10 && st[PVA_ST_CHANNELS] == t[i].ch,
+                  "%s: playing '%s', %u s, %u0 Hz, %u channels, %u kbit/s", t[i].p, ststr(PVA_ST_TITLE), st16(PVA_ST_TOTAL), st16(PVA_ST_RATE), st[PVA_ST_CHANNELS], st16(PVA_ST_BITRATE));
+            double lv = sink_level();
+            CHECK(got > (uint32_t)t[i].rate10 * 10u * 3u / 2u && lv > 200.0 && sink_l > 0 && sink_r > 0,
+                  "%s: sound (%u frames in 2 s, level %.0f)", t[i].p, got, lv);
+            CHECK(cmd_u16(PVA_C_SEEK, (uint16_t)t[i].seek) == PVA_OK, "%s: seek to %u s", t[i].p, t[i].seek);
+            run_ms(1000);
+            read_status();
+            lv = sink_level();
+            CHECK(st[PVA_ST_STATE] == PVA_STATE_PLAYING && st16(PVA_ST_ELAPSED) >= t[i].seek && st16(PVA_ST_ELAPSED) <= t[i].seek + 2u && lv > 200.0,
+                  "%s: after the seek %u s, playing (level %.0f)", t[i].p, st16(PVA_ST_ELAPSED), lv);
+            if (i == 0) CHECK(!strcmp(ststr(PVA_ST_ARTIST), "Unit Tester") && !strcmp(ststr(PVA_ST_ALBUM), "AAC Tests"), "M4A tags: '%s' / '%s'", ststr(PVA_ST_ARTIST), ststr(PVA_ST_ALBUM));
+            cmd(PVA_C_STOP, NULL, 0);
+            run_ms(200);
+        }
+        // an AAC+ station (audio/aacp): ADTS frames, found in its first bytes
+        host_esp_wifi_state = 2;
+        static const char au[] = "http://radio.test/aac\0";
+        uint32_t pl0 = host_audio_frames;
+        cmd(PVA_C_PLAY_URL, au, sizeof au);
+        run_ms(4000);
+        read_status();
+        double lv = sink_level();
+        if (st[PVA_ST_STATE] != PVA_STATE_PLAYING || st[PVA_ST_NET_STATE] != PVA_NET_STREAM) { cmd(PVA_C_LOG, NULL, 0); printf("%s\n", (char *)reply); }
+        CHECK(st[PVA_ST_STATE] == PVA_STATE_PLAYING && st[PVA_ST_NET_STATE] == PVA_NET_STREAM && st16(PVA_ST_RATE) == 4410 && st[PVA_ST_CHANNELS] == 2 &&
+              host_audio_frames - pl0 > 44100u && lv > 200.0,
+              "AAC station plays: state %u net %u, %u0 Hz, %u frames, error %u/%u", st[PVA_ST_STATE], st[PVA_ST_NET_STATE], st16(PVA_ST_RATE), host_audio_frames - pl0, st[PVA_ST_ERROR], st[PVA_ST_NET_ERR]);
+        cmd(PVA_C_STOP, NULL, 0);
+        run_ms(300);
+        CHECK(cmd(PVA_C_LOG, NULL, 0) == PVA_OK && strstr((char *)reply, "stream: AAC"), "the log: the stream is AAC");
+    }
     host_audio_unlimited = true;
 
     printf("\n%d checks, %d failures\n", checks, failures);

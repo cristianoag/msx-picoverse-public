@@ -6,11 +6,11 @@
 // time over the ESP-01 (its own slot of the shared link, so a stream can keep
 // playing), reads the JSON as it comes in - nothing of the size of a reply is
 // ever held - and keeps what a list needs: names, the resolved stream
-// addresses, the bitrate, the station id. MP3 stations only: the engine decodes
-// MP3, and HLS streams are left out.
+// addresses, the bitrate, the station id. MP3, AAC and AAC+ stations (the engine
+// decodes them; AAC+ its base layer), HLS streams left out.
 //
 //   countries   /json/countries?hidebroken=true&order=name
-//   stations    /json/stations/search?...&codec=MP3&hidebroken=true&order=clickcount&reverse=true
+//   stations    /json/stations/search?...&hidebroken=true&order=clickcount&reverse=true
 //   a click     /json/url/<stationuuid>   (asked for by Radio Browser when a station starts)
 //
 // The mirrors are tried in turn. HTTP first (TLS is one connection only on the
@@ -142,7 +142,7 @@ static void obj_end(void)
     }
     else if (kind == PVA_DIRQ_STATIONS)
     {
-        if (!eq_ci(f_codec, "MP3") || f_hls || f_bad || f_url_long || !f_url[0]) return;
+        if (!(eq_ci(f_codec, "MP3") || eq_ci(f_codec, "AAC") || eq_ci(f_codec, "AAC+")) || f_hls || f_bad || f_url_long || !f_url[0]) return;
         if (strncmp(f_url, "http://", 7) && strncmp(f_url, "https://", 8)) return;
         char nm[PVA_NAME_MAX + 1];
         const char *fn = f_name;

@@ -2,7 +2,9 @@
 // pva_decode.c - PicoVerse Audio Engine: MP3/WAV decoding on core 1.
 //
 // MP3 uses the Helix fixed-point decoder (picomp3lib), MPEG-1/2/2.5 layer III.
-// WAV: PCM 8/16 bit, mono/stereo, 8-48 kHz.
+// AAC (AAC-LC; HE-AAC plays its base layer) the Helix AAC decoder (helixaac/): ADTS frames
+// (.AAC files, internet radio's audio/aac and aacp) and .M4A files (MP4: their sample
+// tables read as they play). WAV: PCM 8/16 bit, mono/stereo, 8-48 kHz.
 //
 // pva_dec_step() decodes at most one MP3 frame (or one WAV block) and only
 // when the audio queue has a free buffer, so core 1 keeps servicing Nextor's
@@ -16,6 +18,7 @@
 #include <string.h>
 #include "ff.h"
 #include "mp3dec.h"
+#include "aacdec.h"
 #include "pva_internal.h"
 #include "pva_mp3_alloc.h"
 #ifndef PVA_HOST
@@ -23,6 +26,7 @@
 #endif
 
 #define MAX_FRAME_SAMPLES   1152u
+#define AAC_FRAME_SAMPLES   1024u
 #define INBUF_SIZE          (8u * 1024u)
 #define PVA_READ_CHUNK      (4u * 1024u)
 #define MP3_POOL_SIZE       (24u * 1024u + 512u)   // Helix needs 23.9 KB on the RP2350
@@ -30,12 +34,12 @@
 
 // ---------------- decoder memory pool (Helix MPDEC_ALLOCATOR) ----------------
 static uint8_t *mp3_pool;
-static size_t   mp3_pool_used;
+static size_t   mp3_pool_used, mp3_pool_limit = MP3_POOL_SIZE;
 
 void *pva_mp3_alloc(size_t size)
 {
     size = (size + 7u) & ~(size_t)7u;
-    if (!mp3_pool || mp3_pool_used + size > MP3_POOL_SIZE)
+    if (!mp3_pool || mp3_pool_used + size > mp3_pool_limit)
         return NULL;
     void *p = mp3_pool + mp3_pool_used;
     mp3_pool_used += size;
@@ -43,8 +47,30 @@ void *pva_mp3_alloc(size_t size)
     return p;
 }
 
+// the Helix AAC decoder takes its memory from the same pool (one decoder at a time)
+void *helix_malloc(int size) { return size > 0 ? pva_mp3_alloc((size_t)size) : NULL; }
+void helix_free(void *ptr) { (void)ptr; }
+
 // ---------------- state ----------------
 static HMP3Decoder decoder;
+static HAACDecoder aac;
+enum { C_MP3, C_AAC, C_M4A };           // what a PVA_DE_MP3 track really is
+static uint8_t   codec;
+static bool      sniff;                 // a stream: MP3 or AAC, seen in its first bytes
+// .M4A: the sound track's sample tables in the file, read as it plays (a few entries
+// kept); the next sample's place
+typedef struct
+{
+    uint32_t n_samples, fixed_size, stsz_pos, stco_pos, n_chunks, stsc_pos, n_stsc;
+    bool     co64;
+    uint32_t rate;                      // the AAC core's (1024 samples a frame)
+    uint8_t  ch;
+    uint32_t s, chunk, in_chunk, per_chunk, stsc_i, off;
+    uint32_t sz_first, sz_n, sz[96];
+    uint32_t co_first, co_n, co[32];
+} m4a_t;
+static m4a_t    *M4;                   // (the pool's end: the AAC decoder leaves it free)
+#define M4_SIZE   ((sizeof(m4a_t) + 7u) & ~(size_t)7u)
 static uint8_t  *inbuf;
 static uint32_t  in_len, in_pos;
 // the file, and a song from a music server (pva_dec_open_remote): read from the
@@ -109,10 +135,25 @@ int pva_kind_from_name(const char *name)
         e[i] = (c >= 'a' && c <= 'z') ? (char)(c - 32) : c;
     }
     if (dot[1] && dot[2] && dot[3] && dot[4]) return 0;
-    if (!strcmp(e, "MP3")) return PVA_DE_MP3;
+    if (!strcmp(e, "MP3") || !strcmp(e, "AAC") || !strcmp(e, "M4A")) return PVA_DE_MP3;   // (a song, to the MSX)
     if (!strcmp(e, "WAV")) return PVA_DE_WAV;
     if (!strcmp(e, "M3U")) return PVA_DE_M3U;
     return 0;
+}
+
+// an .M4A (MP4) song: only from a file (its tables may be at its end), not from a server
+bool pva_is_m4a(const char *name)
+{
+    size_t n = strlen(name);
+    return n > 4 && name[n - 4] == '.' && (name[n - 3] | 32) == 'm' && name[n - 2] == '4' && (name[n - 1] | 32) == 'a';
+}
+
+static uint8_t codec_of(const char *name)
+{
+    size_t n = strlen(name);
+    if (pva_is_m4a(name)) return C_M4A;
+    if (n > 4 && name[n - 4] == '.' && (name[n - 3] | 32) == 'a' && (name[n - 2] | 32) == 'a' && (name[n - 1] | 32) == 'c') return C_AAC;
+    return C_MP3;
 }
 
 // Latin-1 / UTF-8 to plain ASCII for the MSX font: accents are dropped (é e, ő o, ł l, ß s ...),
@@ -487,9 +528,399 @@ static void refill(void)
 static bool reset_decoder(void)
 {
     mp3_pool_used = 0;
-    decoder = MP3InitDecoder();
+    mp3_pool_limit = codec == C_M4A ? MP3_POOL_SIZE - M4_SIZE : MP3_POOL_SIZE;   // (M4A: its tables' place kept)
     bad_frames = 0;
+    if (codec != C_MP3)
+    {
+        decoder = NULL;
+        aac = AACInitDecoder();
+        if (aac && codec == C_M4A)
+        {
+            // (raw blocks: what they are comes from the file's AudioSpecificConfig)
+            AACFrameInfo fi;
+            memset(&fi, 0, sizeof fi);
+            fi.nChans = M4->ch;
+            fi.sampRateCore = (int)M4->rate;
+            fi.profile = AAC_PROFILE_LC;
+            if (AACSetRawBlockParams(aac, 0, &fi) != ERR_AAC_NONE) return false;
+        }
+        return aac != NULL;
+    }
+    aac = NULL;
+    decoder = MP3InitDecoder();
     return decoder != NULL;
+}
+
+// ---------------- AAC ----------------
+static const uint32_t aac_rates[16] = { 96000, 88200, 64000, 48000, 44100, 32000, 24000, 22050, 16000, 12000, 11025, 8000, 7350, 0, 0, 0 };
+
+// the ADTS frame at p: its length (13 bits), or 0 when p is not one (sync, layer 0,
+// a known rate, a sane length)
+static uint32_t adts_len(const uint8_t *p, uint32_t avail)
+{
+    if (avail < 7u || p[0] != 0xFF || (p[1] & 0xF6) != 0xF0 || !aac_rates[p[2] >> 2 & 15]) return 0;
+    uint32_t len = ((uint32_t)(p[3] & 3) << 11) | ((uint32_t)p[4] << 3) | (p[5] >> 5);
+    return len >= 7u && len <= 6144u ? len : 0;
+}
+
+// a frame there for sure: its next one follows it (when it is in the buffer)
+static uint32_t adts_sure(const uint8_t *p, uint32_t avail)
+{
+    uint32_t len = adts_len(p, avail);
+    if (!len) return 0;
+    if (avail >= len + 7u && !adts_len(p + len, avail - len)) return 0;
+    return len;
+}
+
+// the first sure ADTS frame in the buffer: its offset, -1 none
+static int adts_find(void)
+{
+    uint32_t avail = in_len - in_pos;
+    for (uint32_t i = 0; i + 7u <= avail; i++)
+        if (inbuf[in_pos + i] == 0xFF && adts_sure(inbuf + in_pos + i, avail - i) && avail - i >= adts_len(inbuf + in_pos + i, avail - i) + 7u) return (int)i;
+    return -1;
+}
+
+// the decoder's frame out: stereo in pcm, the frames (0: none)
+static int aac_out(void)
+{
+    AACFrameInfo fi;
+    AACGetLastFrameInfo(aac, &fi);
+    if (fi.nChans < 1 || fi.nChans > 2 || fi.outputSamps <= 0) return 0;
+    uint32_t frames = (uint32_t)fi.outputSamps / (uint32_t)fi.nChans;
+    if (frames > AAC_FRAME_SAMPLES) frames = AAC_FRAME_SAMPLES;
+    if (fi.nChans == 1)
+        for (int i = (int)frames - 1; i >= 0; i--)
+            pcm[2 * i] = pcm[2 * i + 1] = pcm[i];
+    if (fi.sampRateOut > 0) rate = (uint32_t)fi.sampRateOut;
+    last_fi.samprate = fi.sampRateOut;
+    last_fi.nChans = fi.nChans;
+    if (fi.bitRate > 0) last_fi.bitrate = fi.bitRate;
+    bad_frames = 0;
+    return (int)frames;
+}
+
+// ADTS frames: a file or a stream
+static int produce_aac(void)
+{
+    for (int attempt = 0; attempt < 6; attempt++)
+    {
+        refill();
+        uint32_t avail = in_len - in_pos;
+        if (avail < 7u) return (file_eof || (stream && pva_net_ended())) ? -1 : 0;
+        uint8_t *p = inbuf + in_pos;
+        uint32_t len = adts_len(p, avail);
+        if (!len)
+        {
+            // (not a frame's start: on to the next sure one)
+            int off = adts_find();
+            if (off < 0) { in_pos = in_len > 7u ? in_len - 7u : in_pos; if (file_eof) return -1; continue; }
+            in_pos += (uint32_t)off;
+            continue;
+        }
+        if (avail < len) return (file_eof || (stream && pva_net_ended())) ? -1 : 0;     // (a whole frame only)
+        unsigned char *q = p;
+        int left = (int)len;
+        int err = AACDecode(aac, &q, &left, pcm);
+        in_pos += len;
+        if (err == ERR_AAC_NONE)
+        {
+            int n = aac_out();
+            if (n) return n;
+            continue;
+        }
+        if (++bad_frames > 64u) return -1;
+    }
+    return 0;
+}
+
+// an ADTS file's (or song's) rate, channels; its length from its first frames' size
+static void adts_probe(pva_track_info_t *info)
+{
+    refill();
+    int o = adts_find();
+    if (o < 0) return;
+    in_pos += (uint32_t)o;
+    const uint8_t *h = inbuf + in_pos;
+    info->sample_rate = aac_rates[h[2] >> 2 & 15];
+    uint8_t ch = (uint8_t)((h[2] & 1) << 2 | h[3] >> 6);
+    info->channels = ch == 1 ? 1 : 2;
+    uint32_t avail = in_len - in_pos, at = 0, n = 0, len;
+    while (n < 64u && (len = adts_len(h + at, avail - at)) && at + len <= avail) { at += len; n++; }
+    if (n && info->sample_rate)
+    {
+        uint32_t avg = at / n;
+        info->bitrate_kbps = (uint32_t)((uint64_t)avg * 8u * info->sample_rate / AAC_FRAME_SAMPLES / 1000u);
+        uint32_t bytes = (audio_end ? audio_end : file_size) - audio_start;
+        if (info->bitrate_kbps && file_size) total_s = (uint32_t)((uint64_t)bytes * 8u / (info->bitrate_kbps * 1000u));
+    }
+    info->total_seconds = total_s;
+    info->seekable = total_s > 0;
+}
+
+// ---------------- M4A (MP4) ----------------
+static bool fread_at(uint32_t at, void *b, uint32_t n)
+{
+    UINT br;
+    return f_lseek(&file, at) == FR_OK && f_read(&file, b, n, &br) == FR_OK && br == n;
+}
+
+static uint32_t m4a_size(uint32_t i)
+{
+    if (M4->fixed_size) return M4->fixed_size;
+    if (i < M4->sz_first || i >= M4->sz_first + M4->sz_n)
+    {
+        uint32_t n = M4->n_samples - i;
+        if (n > 96u) n = 96u;
+        uint8_t b[96 * 4];
+        if (!fread_at(M4->stsz_pos + i * 4u, b, n * 4u)) return 0;
+        for (uint32_t k = 0; k < n; k++) M4->sz[k] = rd32be(b + k * 4u);
+        M4->sz_first = i;
+        M4->sz_n = n;
+    }
+    return M4->sz[i - M4->sz_first];
+}
+
+static uint32_t m4a_chunk_off(uint32_t c)
+{
+    if (c < M4->co_first || c >= M4->co_first + M4->co_n)
+    {
+        uint32_t n = M4->n_chunks - c, w = M4->co64 ? 8u : 4u;
+        if (n > 32u) n = 32u;
+        uint8_t b[32 * 8];
+        if (!fread_at(M4->stco_pos + c * w, b, n * w)) return 0;
+        for (uint32_t k = 0; k < n; k++) M4->co[k] = rd32be(b + k * w + (w - 4u));    // (co64: its low half)
+        M4->co_first = c;
+        M4->co_n = n;
+    }
+    return M4->co[c - M4->co_first];
+}
+
+// stsc's entry i: its first chunk (from 1), samples a chunk
+static bool m4a_stsc(uint32_t i, uint32_t *first, uint32_t *spc)
+{
+    uint8_t b[8];
+    if (i >= M4->n_stsc || !fread_at(M4->stsc_pos + i * 12u, b, 8)) return false;
+    *first = rd32be(b);
+    *spc = rd32be(b + 4);
+    return true;
+}
+
+static bool m4a_set_chunk(uint32_t c)
+{
+    if (c >= M4->n_chunks) return false;
+    uint32_t f, spc, nf, nspc;
+    while (m4a_stsc(M4->stsc_i + 1u, &nf, &nspc) && nf - 1u <= c) M4->stsc_i++;
+    if (!m4a_stsc(M4->stsc_i, &f, &spc)) return false;
+    M4->chunk = c;
+    M4->per_chunk = spc;
+    M4->in_chunk = 0;
+    M4->off = m4a_chunk_off(c);
+    return M4->off != 0;
+}
+
+// the next sample: where, how long; false at the end
+static bool m4a_next(uint32_t *off, uint32_t *len)
+{
+    if (M4->s >= M4->n_samples) return false;
+    for (int guard = 0; M4->in_chunk >= M4->per_chunk; guard++)
+        if (guard > 64 || !m4a_set_chunk(M4->chunk + 1u)) return false;
+    *off = M4->off;
+    *len = m4a_size(M4->s);
+    M4->off += *len;
+    M4->s++;
+    M4->in_chunk++;
+    return *len != 0;
+}
+
+// to sample t: its chunk from stsc's runs, then the sizes before it in that chunk
+static bool m4a_go(uint32_t t)
+{
+    if (t >= M4->n_samples) t = M4->n_samples ? M4->n_samples - 1u : 0;
+    uint32_t s = 0, f, spc, nf, nspc;
+    for (uint32_t i = 0; i < M4->n_stsc && m4a_stsc(i, &f, &spc); i++)
+    {
+        uint32_t chunks = m4a_stsc(i + 1u, &nf, &nspc) ? nf - f : M4->n_chunks - (f - 1u);
+        if (!spc) continue;
+        if (s + chunks * spc > t || i + 1u == M4->n_stsc)
+        {
+            uint32_t k = (t - s) / spc;
+            M4->stsc_i = i;
+            if (!m4a_set_chunk(f - 1u + k)) return false;
+            s += k * spc;
+            while (s < t && M4->in_chunk < M4->per_chunk) { M4->off += m4a_size(s); s++; M4->in_chunk++; }
+            M4->s = s;
+            return true;
+        }
+        s += chunks * spc;
+    }
+    return false;
+}
+
+static int produce_m4a(void)
+{
+    for (int attempt = 0; attempt < 4; attempt++)
+    {
+        uint32_t off, len;
+        if (!m4a_next(&off, &len)) return -1;
+        if (len > INBUF_SIZE) continue;
+        if (!fread_at(off, inbuf, len)) { file_eof = true; return -1; }
+        unsigned char *q = inbuf;
+        int left = (int)len;
+        int err = AACDecode(aac, &q, &left, pcm);
+        if (err == ERR_AAC_NONE)
+        {
+            int n = aac_out();
+            if (n) return n;
+            continue;
+        }
+        if (++bad_frames > 64u) return -1;
+    }
+    return 0;
+}
+
+// the MP4 boxes: the sound track's tables, its AudioSpecificConfig; the iTunes tags
+typedef struct { bool soun, have, aac; uint32_t ts, dur, esds_rate; uint8_t esds_ch; uint32_t kbps; } m4scan_t;
+
+static uint32_t desc_len(const uint8_t *b, uint32_t n, uint32_t *i)
+{
+    uint32_t l = 0;
+    for (int k = 0; k < 4 && *i < n; k++) { uint8_t c = b[(*i)++]; l = l << 7 | (c & 0x7Fu); if (!(c & 0x80)) break; }
+    return l;
+}
+
+static void m4a_esds(m4scan_t *t, uint32_t at, uint32_t size)
+{
+    uint8_t b[96];
+    uint32_t n = size < sizeof b ? size : sizeof b, i = 4;
+    if (!fread_at(at, b, n)) return;
+    if (i < n && b[i] == 0x03) { i++; desc_len(b, n, &i); i += 2; uint8_t fl = i < n ? b[i++] : 0; if (fl & 0x80) i += 2; if (fl & 0x40) i += 1u + (i < n ? b[i] : 0); if (fl & 0x20) i += 2; }
+    if (i >= n || b[i] != 0x04) return;
+    i++;
+    desc_len(b, n, &i);
+    if (i + 13 > n || b[i] != 0x40) return;             // (0x40: MPEG-4 audio)
+    t->kbps = rd32be(b + i + 9) / 1000u;
+    i += 13;
+    if (i >= n || b[i] != 0x05) return;
+    i++;
+    uint32_t l = desc_len(b, n, &i);
+    if (l < 2 || i + 2 > n) return;
+    // AudioSpecificConfig: object type (5 bits), rate index (4), channels (4); SBR / PS: the core's after
+    uint32_t v = (uint32_t)b[i] << 24 | (uint32_t)b[i + 1] << 16 | (i + 2 < n ? (uint32_t)b[i + 2] << 8 : 0) | (i + 3 < n ? b[i + 3] : 0);
+    uint32_t aot = v >> 27, fi = v >> 23 & 15, ch = v >> 19 & 15;
+    if (fi == 15) return;                               // (an explicit rate: not here)
+    if (aot == 5 || aot == 29) { v <<= 13; v <<= 4; aot = v >> 27; }    // (the extension's rate, then the core's type)
+    if (aot != 2 && aot != 1 && aot != 4) return;       // (AAC main, LC, LTP: LC decodes them; not ALAC, not others)
+    t->esds_rate = aac_rates[fi];
+    t->esds_ch = (uint8_t)(ch == 1 ? 1 : 2);
+    t->aac = t->esds_rate != 0;
+}
+
+static void m4a_text(char *dst, size_t size, uint32_t at, uint32_t end)
+{
+    // its 'data' box: size, "data", type, locale, the text (UTF-8)
+    uint8_t b[16 + 120];
+    uint32_t n = end - at < sizeof b ? end - at : sizeof b;
+    if (n < 17 || !fread_at(at, b, n) || memcmp(b + 4, "data", 4)) return;
+    uint32_t l = rd32be(b);
+    if (l > n) l = n;
+    if (l > 16) pva_copy_ascii(dst, size, (const char *)b + 16, l - 16);
+}
+
+static void m4a_boxes(m4scan_t *t, pva_track_info_t *info, uint32_t at, uint32_t end, int depth)
+{
+    while (at + 8u <= end && depth < 8)
+    {
+        uint8_t h[16];
+        if (!fread_at(at, h, 8)) return;
+        uint32_t size = rd32be(h), hl = 8;
+        if (size == 1) { if (!fread_at(at + 8, h + 8, 8) || rd32be(h + 8)) return; size = rd32be(h + 12); hl = 16; }
+        else if (size == 0) size = end - at;
+        if (size < hl || at + size > end) return;
+        const char *ty = (const char *)h + 4;
+        uint32_t in = at + hl, out = at + size;
+        if (!memcmp(ty, "moov", 4) || !memcmp(ty, "mdia", 4) || !memcmp(ty, "minf", 4) || !memcmp(ty, "stbl", 4) ||
+            !memcmp(ty, "udta", 4) || !memcmp(ty, "ilst", 4))
+            m4a_boxes(t, info, in, out, depth + 1);
+        else if (!memcmp(ty, "trak", 4))
+        {
+            if (!t->have) { t->soun = false; m4a_boxes(t, info, in, out, depth + 1); if (t->soun && t->aac && M4->n_samples && M4->n_chunks && M4->n_stsc) t->have = true; }
+        }
+        else if (!memcmp(ty, "meta", 4))
+        {
+            uint8_t v[4];
+            m4a_boxes(t, info, fread_at(in, v, 4) && !v[0] && !v[1] && !v[2] && !v[3] ? in + 4 : in, out, depth + 1);
+        }
+        else if (!memcmp(ty, "mdhd", 4) && !t->have)
+        {
+            uint8_t b[24];
+            if (fread_at(in, b, 24)) { if (b[0] == 1) { if (fread_at(in + 20, b, 12)) { t->ts = rd32be(b); t->dur = rd32be(b + 8); } } else { t->ts = rd32be(b + 12); t->dur = rd32be(b + 16); } }
+        }
+        else if (!memcmp(ty, "hdlr", 4) && !t->have)
+        {
+            uint8_t b[12];
+            if (fread_at(in, b, 12) && !memcmp(b + 8, "soun", 4)) t->soun = true;
+        }
+        else if (t->soun && !t->have)
+        {
+            uint8_t b[16];
+            if (!memcmp(ty, "stsd", 4) && fread_at(in, b, 16) && !memcmp(b + 12, "mp4a", 4))
+            {
+                // its mp4a entry: 28 bytes (version 1: 16 more, 2: 36 more), then esds
+                uint8_t e[8];
+                uint32_t ea = in + 8, es = rd32be(b + 8);
+                if (fread_at(ea + 16, e, 2))
+                {
+                    uint32_t c = ea + 8 + 28 + (e[0] == 1 ? 16u : e[0] == 2 ? 36u : 0u), ce = ea + es;
+                    while (c + 8 <= ce && fread_at(c, e, 8) && rd32be(e) >= 8)
+                    {
+                        if (!memcmp(e + 4, "esds", 4)) { m4a_esds(t, c + 8, rd32be(e) - 8); break; }
+                        c += rd32be(e);
+                    }
+                }
+            }
+            else if (!memcmp(ty, "stsz", 4) && fread_at(in, b, 12)) { M4->fixed_size = rd32be(b + 4); M4->n_samples = rd32be(b + 8); M4->stsz_pos = in + 12; }
+            else if ((!memcmp(ty, "stco", 4) || !memcmp(ty, "co64", 4)) && fread_at(in, b, 8)) { M4->n_chunks = rd32be(b + 4); M4->stco_pos = in + 8; M4->co64 = ty[0] == 'c'; }
+            else if (!memcmp(ty, "stsc", 4) && fread_at(in, b, 8)) { M4->n_stsc = rd32be(b + 4); M4->stsc_pos = in + 8; }
+        }
+        else if (depth >= 2 && (uint8_t)ty[0] == 0xA9)
+        {
+            if (!memcmp(ty + 1, "nam", 3)) m4a_text(info->title, sizeof info->title, in, out);
+            else if (!memcmp(ty + 1, "ART", 3)) m4a_text(info->artist, sizeof info->artist, in, out);
+            else if (!memcmp(ty + 1, "alb", 3)) m4a_text(info->album, sizeof info->album, in, out);
+            if (info->title[0]) info->tagged = true;
+        }
+        else if (!memcmp(ty, "covr", 4) && !info->pic_len)
+        {
+            uint8_t b[18];
+            if (size >= hl + 18 && fread_at(in, b, 18) && !memcmp(b + 4, "data", 4) && b[16] == 0xFF && b[17] == 0xD8)
+            {
+                info->pic_pos = in + 16;
+                info->pic_len = rd32be(b) - 16;
+                info->pic_front = true;
+            }
+        }
+        at += size;
+    }
+}
+
+static bool m4a_open(pva_track_info_t *info)
+{
+    memset(M4, 0, sizeof *M4);
+    m4scan_t t;
+    memset(&t, 0, sizeof t);
+    m4a_boxes(&t, info, 0, file_size, 0);
+    if (!t.have) return false;
+    M4->rate = t.esds_rate;
+    M4->ch = t.esds_ch;
+    info->sample_rate = M4->rate;
+    info->channels = M4->ch;
+    total_s = t.ts ? t.dur / t.ts : (uint32_t)((uint64_t)M4->n_samples * AAC_FRAME_SAMPLES / M4->rate);
+    info->total_seconds = total_s;
+    info->bitrate_kbps = t.kbps ? t.kbps : total_s ? (uint32_t)((uint64_t)file_size * 8u / total_s / 1000u) : 0;
+    info->seekable = total_s > 0;
+    M4->sz_first = M4->co_first = 0xFFFFFFFFu;
+    return m4a_go(0);
 }
 
 // Look at the first frame: Xing/Info or VBRI header, else CBR estimate.
@@ -760,9 +1191,10 @@ bool pva_dec_init(void)
     inbuf = pva_alloc(INBUF_SIZE);
     mp3_pool = pva_alloc(MP3_POOL_SIZE);
     R = pva_alloc(sizeof *R);
+    M4 = mp3_pool ? (m4a_t *)(void *)(mp3_pool + MP3_POOL_SIZE - M4_SIZE) : NULL;
     pcm = pva_alloc(MAX_FRAME_SAMPLES * 2u * sizeof(int16_t));
     pva_dec_set_volume(80);
-    return inbuf && mp3_pool && R && pcm;
+    return inbuf && mp3_pool && R && M4 && pcm;
 }
 
 void pva_dec_close(void)
@@ -771,6 +1203,8 @@ void pva_dec_close(void)
     stream = false;
     if (R) R->on = R->want = R->win = false;
     format = 0;
+    codec = C_MP3;
+    sniff = false;
     vu_l = vu_r = 0;
 }
 
@@ -805,10 +1239,18 @@ int pva_dec_open(const char *path, pva_track_info_t *info)
     total_s = 0;
     audio_start = 0;
     audio_end = 0;
+    memset(&last_fi, 0, sizeof last_fi);
+    codec = kind == PVA_DE_MP3 ? codec_of(path) : C_MP3;
 
     if (kind == PVA_DE_WAV)
     {
         if (!open_wav(info)) { close_file(); return PVA_E_FORMAT; }
+    }
+    else if (codec == C_M4A)
+    {
+        if (!m4a_open(info)) { close_file(); pva_log("m4a: no AAC track"); return PVA_E_FORMAT; }
+        if (!reset_decoder()) { close_file(); pva_log("decoder alloc failed"); return PVA_E_IO; }
+        rate = info->sample_rate;
     }
     else
     {
@@ -824,7 +1266,7 @@ int pva_dec_open(const char *path, pva_track_info_t *info)
         parse_id3v1(info);
         if (f_lseek(&file, audio_start) != FR_OK) { close_file(); return PVA_E_IO; }
         if (!reset_decoder()) { close_file(); pva_log("decoder alloc failed"); return PVA_E_IO; }
-        mp3_probe(info);
+        if (codec == C_AAC) adts_probe(info); else mp3_probe(info);
         if (info->sample_rate == 0) { close_file(); return PVA_E_FORMAT; }
         rate = info->sample_rate;
     }
@@ -847,8 +1289,10 @@ int pva_dec_open_stream(pva_track_info_t *info)
     audio_start = audio_end = 0;
     file_eof = false;
     memset(&last_fi, 0, sizeof last_fi);
+    codec = C_MP3;
     if (!reset_decoder()) { pva_log("decoder alloc failed"); return PVA_E_IO; }
     stream = true;
+    sniff = true;                       // (MP3 or AAC: its first bytes say)
     format = PVA_DE_MP3;
     info->format = PVA_DE_URL;
     return PVA_OK;
@@ -864,6 +1308,7 @@ int pva_dec_open_remote(pva_track_info_t *info)
     int r = pva_dec_open_stream(info);
     if (r != PVA_OK) return r;
     info->format = PVA_DE_MP3;
+    sniff = false;                      // (remote_head looks)
     R->on = true;
     R->want = R->info_new = R->win = false;
     R->phase = RP_HEAD;
@@ -949,13 +1394,34 @@ static int remote_head(void)
     {
         refill();
         if (in_len - in_pos < INBUF_SIZE / 2u && !file_eof) return 0;
-        mp3_probe(info);
+        // (AAC: ADTS frames from the first byte on, else MP3)
+        if (adts_find() == 0) { codec = C_AAC; if (!reset_decoder()) return -1; adts_probe(info); }
+        else mp3_probe(info);
         if (info->sample_rate == 0) return -1;
         rate = info->sample_rate;
         info->format = PVA_DE_MP3;
         R->phase = RP_PLAY;
         R->info_new = true;
     }
+    return 1;
+}
+
+// a stream's first bytes: ADTS frames (AAC, AAC+) or MP3. 1: known, 0: not enough yet
+static int sniff_stream(void)
+{
+    refill();
+    uint32_t avail = in_len - in_pos;
+    if (avail < 4096u && !pva_net_ended()) return 0;
+    int a = adts_find();
+    int m = MP3FindSyncWord(inbuf + in_pos, (int)avail);
+    if (a >= 0 && (m < 0 || a <= m + 2048))
+    {
+        codec = C_AAC;
+        in_pos += (uint32_t)a;
+        if (!reset_decoder()) return -1;
+        pva_log("stream: AAC");
+    }
+    sniff = false;
     return 1;
 }
 
@@ -975,10 +1441,11 @@ int pva_dec_step(void)
         int h = remote_head();
         if (h <= 0) return h;
     }
+    if (sniff) { int k = sniff_stream(); if (k <= 0) return k; }
     uint32_t max_frames = 0;
     int16_t *out = pva_hal_audio_acquire(&max_frames);
     if (!out) return 0;
-    int n = (format == PVA_DE_MP3) ? produce_mp3() : produce_wav(max_frames);
+    int n = format != PVA_DE_MP3 ? produce_wav(max_frames) : codec == C_AAC ? produce_aac() : codec == C_M4A ? produce_m4a() : produce_mp3();
     if (n <= 0) return n;
     if ((uint32_t)n > max_frames) n = (int)max_frames;
     pva_eq_process(pcm, (uint32_t)n, rate);
@@ -1013,6 +1480,16 @@ int pva_dec_seek(uint32_t seconds)
         target = wav_data_start + (uint32_t)off;
         wav_remaining = wav_data_size - (uint32_t)off;
     }
+    else if (codec == C_M4A)
+    {
+        if (!m4a_go((uint32_t)((uint64_t)seconds * M4->rate / AAC_FRAME_SAMPLES))) return PVA_E_IO;
+        in_len = in_pos = 0;
+        file_eof = false;
+        reset_decoder();
+        samples_out = 0;
+        seek_base_s = seconds;
+        return PVA_OK;
+    }
     else
     {
         if (!total_s) return PVA_E_STATE;
@@ -1040,7 +1517,7 @@ int pva_dec_seek(uint32_t seconds)
     }
     in_len = in_pos = 0;
     file_eof = false;
-    if (format == PVA_DE_MP3) reset_decoder();
+    if (format == PVA_DE_MP3) reset_decoder();      // (AAC: produce_aac finds the next frame)
     samples_out = 0;
     seek_base_s = seconds;
     return PVA_OK;

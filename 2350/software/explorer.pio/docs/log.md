@@ -1,5 +1,16 @@
 # Change Log
 
+## PicoVerse 2350 Explorer v2.69
+
+- Updated the embedded PicoAmp to upstream release 1.17 (`Jzzy-dev/msx-picoplay-picoamp`, tag `1.17`, `3941f68`, 13 Dec 2026), ROM and engine 0.26: AAC and `.M4A` decoding (Helix AAC, 0.24), no freeze on cards with big clusters (0.25), the game link and its K menu (0.26/1.17), on top of the 1.8 work (Network folders, Sonos, lyrics, accented text). The flash-list entry is now `PicoAmp 1.17 by Jzzy` (`PICOAMP_LABEL`); `.PVC` settings saved under the earlier entry names must be set again.
+  - `resources/PICOAMP.ROM` replaced (SHA-256 `B65B9BF5B92E3DC1D7C68B3DF7B9A8A503C46CAA7948B8AFAB2AD0BC953547D2`, matches upstream `bin/SHA256SUMS`); `tool/src/picoamp_rom.h` regenerated with `xxd`; `tests/picoamp.ps1` pins the hash and label.
+  - Engine in `pico/explorer/src/picoamp/pvaudio/` synced with upstream (new `pva_game.c`, `helixaac/`, updated host tests and engine files). `CMakeLists.txt` builds `pva_game.c` and a `helixaac` static library (plain-C paths, `ARDUINO=1`) linked into the firmware; the AAC decoder shares the MP3 decoder's pool, so it needs no extra arena. Explorer's edits were reapplied: the `mp3_alloc_dispatch.h` include path, the `pva_news.c` timezone buffer, the 2048-byte `TCP_RCV` size and 160 KB ring cap, the 48 KB PSRAM block for the covers' online part (`PVA_ART_KEEP`), and the host-test paths/256 KB stream RAM.
+  - Not taken from upstream: the USB cable to PicoAmp for Windows (`pva_usb.c`, `pva_usb_pico.c`) and the PicoTube switch, which need a TinyUSB device stack and a second firmware image. `picoamp.c` defines `pva_usb_on()` as false, so the game link is off and the engine always uses the ESP-01; `pva_app_switch()` keeps the engine's weak default (false). `pva_hal_pico.c` stays Explorer's: upstream's changes there (a `PVA_PANIC_TRACE` build option and its own `ff_memalloc` pool tweak) do not apply, as Explorer wraps `ff_memalloc` itself.
+  - `tests/picoamp.ps1` compiles Helix AAC with its own portable arithmetic force-included (its `assembly.h` picks MSVC asm under `_WIN32`) and leaves the USB sources out.
+  - Validation: firmware (1,058,700 bytes), menu and tool build; heap 45,104 bytes (`mp3_memory.ps1` needs 43,008); `picoamp`, `mp3_memory`, `menu_size`, `fmpac`, `sunrise_sd`, `audio_handoff` and `wifi` host tests pass; MSX `_CODE` ends at `0xB804`, 252 bytes below `0xB900`. Upstream's asset-based AAC host tests were not run.
+
+- Fixed NEO8/NEO16 ROMs booting to MSX-DOS with a cartridge audio profile (OPL4, AUTO, MSX-AUDIO, MSX-STEREO, Makoto, MSX-MUSIC, external SCC/SCC+ and SFG). The audio game loops (`external_scc_game_init()` and `loadrom_fmpac()`) started the NEO segment registers at 0, 1, 2…, so page 1 showed a segment without the `AB` header and the BIOS skipped the cartridge. They now start at 0, like the plain NEO loaders and openMSX. `tests/fmpac.c` reads `4000h` at power-up through both paths. 
+
 ## PicoVerse 2350 Explorer v2.68
 
 - **New AUTO (BETA) audio profile with automatic detection** is saved as profile 20. On supported game ROMs, Sunrise Nextor and DSK entries, it is an option available immediately after None. This profile select the audio chip automatically, but adds a delay to games. There is no audio BIOS, FM-PAC SRAM or MSX-AUDIO work RAM. Players that require a ROM signature or BIOS routines still need a manual profile.

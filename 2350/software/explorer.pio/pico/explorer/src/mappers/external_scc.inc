@@ -38,15 +38,8 @@ static inline void __not_in_flash_func(external_scc_game_init)(external_scc_game
     }
     game->ascii16_regs[0] = 0;
     game->ascii16_regs[1] = 1;
-    game->neo8_regs[0] = 0;
-    game->neo8_regs[1] = 1;
-    game->neo8_regs[2] = 2;
-    game->neo8_regs[3] = 3;
-    game->neo8_regs[4] = 4;
-    game->neo8_regs[5] = 5;
-    game->neo16_regs[0] = 0;
-    game->neo16_regs[1] = 1;
-    game->neo16_regs[2] = 2;
+    // neo8_regs/neo16_regs stay 0: the NEO mappers power up with every window
+    // on segment 0, which holds the "AB" header.
 }
 
 static inline void __not_in_flash_func(external_scc_game_write)(external_scc_game_t *game, uint16_t addr, uint8_t data)

@@ -449,7 +449,8 @@ static char kind_of(const char *proto, const char *url)
     if (t)
     {
         t++;
-        if (starts_ci(t, "audio/mpeg") || starts_ci(t, "audio/mp3") || starts_ci(t, "audio/x-mpeg")) return 'M';
+        if (starts_ci(t, "audio/mpeg") || starts_ci(t, "audio/mp3") || starts_ci(t, "audio/x-mpeg") ||
+            starts_ci(t, "audio/aac") || starts_ci(t, "audio/x-aac") || starts_ci(t, "audio/vnd.dlna.adts")) return 'M';   // (AAC: ADTS)
         if (starts_ci(t, "audio/wav") || starts_ci(t, "audio/x-wav") || starts_ci(t, "audio/wave") || starts_ci(t, "audio/vnd.wave")) return 'W';
         if (*t && *t != '*') return 0;
     }
@@ -462,8 +463,9 @@ static char kind_of(const char *proto, const char *url)
         size_t n = (size_t)(q - url);
         const char *dot = NULL;
         for (size_t i = 0; i < n; i++) if (url[i] == '.') dot = url + i;
-        if (dot && (size_t)(q - dot) < sizeof e) { memcpy(e, dot, (size_t)(q - dot)); e[q - dot] = 0; k = pva_kind_from_name(e); }
+        if (dot && (size_t)(q - dot) < sizeof e) { memcpy(e, dot, (size_t)(q - dot)); e[q - dot] = 0; k = pva_kind_from_name(e); if (pva_is_m4a(e)) k = 0; }
     }
+    else if (pva_is_m4a(url)) k = 0;                    // (.M4A: from the card only)
     return k == PVA_DE_MP3 ? 'M' : k == PVA_DE_WAV ? 'W' : 0;
 }
 
@@ -574,7 +576,7 @@ static void pc_line(media_t *m)
     if (l[0] == 'd') { add_entry(m, name, name, "d", 0); return; }
     if (l[0] != 'f') return;
     int k = pva_kind_from_name(name);
-    if (k != PVA_DE_MP3 && k != PVA_DE_WAV) return;
+    if ((k != PVA_DE_MP3 && k != PVA_DE_WAV) || pva_is_m4a(name)) return;     // (.M4A: from the card only)
     char u[300];
     snprintf(u, sizeof u, "%s/music/file?path=", m->srv_ctl[m->src]);
     char path[STK_LEN + 260];

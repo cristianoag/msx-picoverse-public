@@ -160,6 +160,7 @@ static uint32_t pio_sm_get(int pio, unsigned sm) {
         enqueue(0x6000, 3);
         return 0x4000;
     }
+    if (late_write_case == 3) return 0x4000; // boot read, no bank write first
     enqueue(0xFFFF, 0x55);
     return 0xFFFF;
 }
@@ -764,6 +765,29 @@ static void test_fr_game(void) {
     puts("PASS: ASC16X-FR device serves the MSX-MUSIC game loop and falls back read-only");
 }
 
+// NEO mappers power up with every segment register at 0, so the BIOS finds the
+// "AB" header at 4000h in segment 0, both next to MSX-MUSIC and in the game
+// access shared by the other audio profiles.
+static void test_neo_boot_segment(void) {
+    for (unsigned bank = 0; bank < 64; bank++)
+        memset(game_rom + bank * 8192, bank, 8192);
+    for (uint8_t mapper = 8; mapper <= 9; mapper++) {
+        late_write_case = 3;
+        write_head = write_tail = read_captures = 0;
+        if (setjmp(game_read_done) == 0)
+            loadrom_fmpac(0, true, mapper);
+        assert(game_read_token == 0x100u);
+
+        external_scc_game_t game;
+        external_scc_game_init(&game, mapper);
+        game.rom_base = game_rom;
+        game.available_length = sizeof(game_rom);
+        uint8_t data = 0xFFu;
+        assert(external_scc_game_read(&game, 0x4000, &data) && data == 0);
+    }
+    puts("PASS: NEO8/NEO16 game loops boot from segment 0 with audio profiles");
+}
+
 int main(int argc, char **argv) {
     assert(argc >= 7 && argc <= 6 + (int)NEXTOR_VARIANT_COUNT);
     char *end;
@@ -786,6 +810,7 @@ int main(int argc, char **argv) {
     test_game_read_ordering();
     test_game_services_io_bus();
     test_fr_game();
+    test_neo_boot_segment();
     test_bios_image(argv[1], argv[2], (uint32_t)firmware_size, argv[4], argv[5], selected, selected_count);
     puts("PASS: 8 Nextor profiles, WiFi exclusion, FM-PAC banks/SRAM/FM writes, Sunrise/C2 bus dispatch");
     return 0;
