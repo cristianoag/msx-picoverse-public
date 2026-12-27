@@ -49,6 +49,7 @@
 #include "pico/multicore.h"
 #include "hardware/clocks.h"
 #include "hardware/dma.h"
+#include "hardware/uart.h"
 #include "hardware/flash.h"
 #include "hardware/pio.h"
 #include "hardware/sync.h"
@@ -62,6 +63,50 @@
 #include "emu2149.h"
 #include "emu2413.h"
 #include "msx_bus.pio.h"
+
+// Network ports (see net_ports.h)
+#define NET_IN_RAM(name) __not_in_flash_func(name)
+#define NET_BARRIER() __dmb()
+#define NET_NOW() (timer_hw->timerawl)
+#include "net_ports.h"
+static net_t net;
+
+// UART of the WiFi module, with DMA both ways: receiving goes on even with core 1
+// stopped during a write to the flash.
+#define WIFI_UART      uart1
+#define WIFI_BAUD      859372u
+#define WIFI_PIN_TX    38u
+#define WIFI_PIN_RX    39u
+#define WIFI_RING_BITS 10u
+static uint8_t wifi_ring[1u << WIFI_RING_BITS] __attribute__((aligned(1u << WIFI_RING_BITS)));
+static uint32_t wifi_ring_i;
+static int wifi_dma_rx = -1, wifi_dma_tx = -1;
+
+static inline void __not_in_flash_func(wifi_hw_send)(const uint8_t *p, uint32_t n)
+{
+    dma_hw->ch[wifi_dma_tx].read_addr = (uintptr_t)p;
+    dma_hw->ch[wifi_dma_tx].al1_transfer_count_trig = n;
+}
+static inline bool __not_in_flash_func(wifi_hw_sending)(void)
+{
+    return (dma_hw->ch[wifi_dma_tx].al1_ctrl & DMA_CH0_CTRL_TRIG_BUSY_BITS) != 0u;
+}
+static inline bool __not_in_flash_func(wifi_hw_read)(uint8_t *b)
+{
+    uint32_t end = dma_hw->ch[wifi_dma_rx].write_addr - (uintptr_t)wifi_ring;
+    if (((end ^ wifi_ring_i) & (sizeof wifi_ring - 1u)) == 0u)
+        return false;
+    *b = *(volatile uint8_t *)&wifi_ring[wifi_ring_i++ & (sizeof wifi_ring - 1u)];
+    return true;
+}
+#define WIFI_HW_SEND(p, n) wifi_hw_send(p, n)
+#define WIFI_HW_SENDING()  wifi_hw_sending()
+#define WIFI_HW_READ(b)    wifi_hw_read(b)
+#define NET_STRING         __not_in_flash("net_strings")
+#include "net_wifi.h"
+static wifi_t wifi;
+#define NET_WRITE_SM   3u              // PIO1 SM3
+#define NET_PORTS_OFF  0xFFFFFFFFu     // no A1..A7 matches it
 
 #ifndef YAMANOOTO_FMVOICE_TRACE
 #define YAMANOOTO_FMVOICE_TRACE 0
@@ -86,12 +131,10 @@ static msx_pio_bus_t msx_bus;
 static bool msx_bus_programs_loaded = false;
 
 typedef struct {
-    PIO pio_read;
     PIO pio_write;
-    uint sm_io_read;
     uint sm_io_write;
-    uint offset_io_read;
     uint offset_io_write;
+    uint offset_net_write;
 } msx_pio_io_bus_t;
 
 static msx_pio_io_bus_t msx_io_bus;
@@ -523,7 +566,8 @@ static bool yama_flash_init(void)
 // -----------------------------------------------------------------------
 // PIO bus initialisation (memory reads/writes on PIO0)
 // -----------------------------------------------------------------------
-static void msx_pio_bus_init(void)
+// "port" = base >> 1 of the network ports, or NET_PORTS_OFF.
+static void msx_pio_bus_init(uint32_t port)
 {
     msx_bus.pio = pio0;
     msx_bus.sm_read  = 0;
@@ -549,9 +593,10 @@ static void msx_pio_bus_init(void)
     sm_config_set_out_pins(&cfg_read, PIN_D0, 8);
     sm_config_set_out_shift(&cfg_read, true, false, 32);
     sm_config_set_sideset_pins(&cfg_read, PIN_WAIT);
-    sm_config_set_jmp_pin(&cfg_read, PIN_RD);
+    sm_config_set_jmp_pin(&cfg_read, PIN_SLTSL);
     sm_config_set_clkdiv(&cfg_read, 1.0f);
     pio_sm_init(msx_bus.pio, msx_bus.sm_read, msx_bus.offset_read, &cfg_read);
+    pio_sm_put(msx_bus.pio, msx_bus.sm_read, port);
 
     pio_sm_config cfg_write = msx_write_captor_program_get_default_config(msx_bus.offset_write);
     sm_config_set_in_pins(&cfg_write, PIN_A0);
@@ -577,51 +622,83 @@ static void msx_pio_bus_init(void)
     pio_sm_set_enabled(msx_bus.pio, msx_bus.sm_write, true);
 }
 
+// I/O bus on PIO1: writes to the sound chips and to the network
 // -----------------------------------------------------------------------
-// PIO I/O bus initialisation (secondary PSG on PIO1)
-// -----------------------------------------------------------------------
-static void msx_pio_io_bus_init(void)
+static void msx_pio_io_bus_init(uint32_t port)
 {
-    msx_io_bus.pio_read = pio1;
     msx_io_bus.pio_write = pio1;
-    msx_io_bus.sm_io_read  = 0;
     msx_io_bus.sm_io_write = 1;
 
     if (!msx_io_bus_programs_loaded)
     {
-        msx_io_bus.offset_io_read = pio_add_program(msx_io_bus.pio_read, &msx_io_read_responder_program);
-        msx_io_bus.offset_io_write = pio_add_program(msx_io_bus.pio_write, &msx_io_write_captor_program);
+        msx_io_bus.offset_io_write = pio_add_program(pio1, &msx_io_write_captor_program);
+        msx_io_bus.offset_net_write = pio_add_program(pio1, &msx_net_write_captor_program);
         msx_io_bus_programs_loaded = true;
     }
 
-    pio_sm_set_enabled(msx_io_bus.pio_read, msx_io_bus.sm_io_read, false);
-    pio_sm_set_enabled(msx_io_bus.pio_write, msx_io_bus.sm_io_write, false);
-    pio_sm_clear_fifos(msx_io_bus.pio_read, msx_io_bus.sm_io_read);
-    pio_sm_clear_fifos(msx_io_bus.pio_write, msx_io_bus.sm_io_write);
-    pio_sm_restart(msx_io_bus.pio_read, msx_io_bus.sm_io_read);
-    pio_sm_restart(msx_io_bus.pio_write, msx_io_bus.sm_io_write);
-
-    pio_sm_config cfg_io_read = msx_io_read_responder_program_get_default_config(msx_io_bus.offset_io_read);
-    sm_config_set_in_pins(&cfg_io_read, PIN_A0);
-    sm_config_set_in_shift(&cfg_io_read, false, false, 16);
-    sm_config_set_out_pins(&cfg_io_read, PIN_D0, 8);
-    sm_config_set_out_shift(&cfg_io_read, true, false, 32);
-    sm_config_set_jmp_pin(&cfg_io_read, PIN_RD);
-    sm_config_set_clkdiv(&cfg_io_read, 1.0f);
-    pio_sm_init(msx_io_bus.pio_read, msx_io_bus.sm_io_read, msx_io_bus.offset_io_read, &cfg_io_read);
-
+    pio_sm_set_enabled(pio1, msx_io_bus.sm_io_write, false);
+    pio_sm_restart(pio1, msx_io_bus.sm_io_write);
     pio_sm_config cfg_io_write = msx_io_write_captor_program_get_default_config(msx_io_bus.offset_io_write);
     sm_config_set_in_pins(&cfg_io_write, PIN_A0);
     sm_config_set_in_shift(&cfg_io_write, false, false, 32);
     sm_config_set_fifo_join(&cfg_io_write, PIO_FIFO_JOIN_RX);
     sm_config_set_jmp_pin(&cfg_io_write, PIN_WR);
     sm_config_set_clkdiv(&cfg_io_write, 1.0f);
-    pio_sm_init(msx_io_bus.pio_write, msx_io_bus.sm_io_write, msx_io_bus.offset_io_write, &cfg_io_write);
+    pio_sm_init(pio1, msx_io_bus.sm_io_write, msx_io_bus.offset_io_write, &cfg_io_write);
 
-    pio_sm_set_consecutive_pindirs(msx_io_bus.pio_read, msx_io_bus.sm_io_read, PIN_D0, 8, false);
+    // FIFOs not joined: Y is loaded through the TX FIFO. 4 places are left, and core 0
+    // empties them between two accesses of the MSX.
+    pio_sm_set_enabled(pio1, NET_WRITE_SM, false);
+    pio_sm_restart(pio1, NET_WRITE_SM);
+    pio_sm_config cfg_net = msx_net_write_captor_program_get_default_config(msx_io_bus.offset_net_write);
+    sm_config_set_in_pins(&cfg_net, PIN_A0);
+    sm_config_set_in_shift(&cfg_net, false, false, 32);
+    sm_config_set_out_shift(&cfg_net, true, false, 32);
+    sm_config_set_jmp_pin(&cfg_net, PIN_WR);
+    sm_config_set_clkdiv(&cfg_net, 1.0f);
+    pio_sm_init(pio1, NET_WRITE_SM, msx_io_bus.offset_net_write, &cfg_net);
+    pio_sm_put(pio1, NET_WRITE_SM, port);
 
-    pio_sm_set_enabled(msx_io_bus.pio_read, msx_io_bus.sm_io_read, true);
-    pio_sm_set_enabled(msx_io_bus.pio_write, msx_io_bus.sm_io_write, true);
+    pio_sm_set_enabled(pio1, msx_io_bus.sm_io_write, true);
+    pio_sm_set_enabled(pio1, NET_WRITE_SM, true);
+}
+
+// /BUSDIR in the reads of the network ports. It must be ready before PIO0 can
+// recognise one of them.
+static void msx_pio_busdir_init(void)
+{
+    // Checks that "irq prev" of PIO0 reaches PIO2, with both state machines stopped.
+    pio_interrupt_clear(pio2, 4);
+    pio_sm_exec(pio0, 0, 0xC00Cu);      // irq prev set 4
+    busy_wait_us_32(1);
+    if (pio_interrupt_get(pio2, 4))
+        net.diagnostic |= NET_DIAG_BUSDIR;
+    pio_interrupt_clear(pio2, 4);
+
+    pio_set_gpio_base(pio2, 16);        // GPIO 37 is outside the window 0-31
+    uint offset = pio_add_program(pio2, &msx_busdir_program);
+    pio_sm_config cfg = msx_busdir_program_get_default_config(offset);
+    sm_config_set_in_pins(&cfg, PIN_RD);
+    sm_config_set_set_pins(&cfg, PIN_BUSSDIR, 1);
+    sm_config_set_sideset_pins(&cfg, PIN_BUSSDIR);
+    sm_config_set_clkdiv(&cfg, 1.0f);
+    pio_sm_init(pio2, 0, offset, &cfg);
+    pio_sm_set_pins_with_mask64(pio2, 0, 1ull << PIN_BUSSDIR, 1ull << PIN_BUSSDIR);
+    pio_sm_set_consecutive_pindirs(pio2, 0, PIN_BUSSDIR, 1, false);
+    pio_gpio_init(pio2, PIN_BUSSDIR);
+    pio_sm_set_enabled(pio2, 0, true);
+}
+
+// Base of the ports: first byte of the "offset" field of the config record, which the
+// firmware does not use. 0 = default; 0xFF = ports off.
+static uint32_t net_configured_port(void)
+{
+    uint8_t base = rom[ROM_NAME_MAX + 1 + sizeof(uint32_t)];
+    if (base == 0xFFu)
+        return NET_PORTS_OFF;
+    if (base == 0u)
+        base = NET_DEFAULT_PORT;
+    return base >> 1;
 }
 
 // -----------------------------------------------------------------------
@@ -655,13 +732,56 @@ static inline bool __not_in_flash_func(pio_try_get_io_write)(uint16_t *addr_out,
     return true;
 }
 
-static inline bool __not_in_flash_func(pio_try_get_io_read)(uint16_t *addr_out)
+// Prepares the UART of the module. Call it after the audio, which chooses its own DMA
+// channel, and before launching core 1.
+static void wifi_uart_init(void)
 {
-    if (pio_sm_is_rx_fifo_empty(msx_io_bus.pio_read, msx_io_bus.sm_io_read))
-        return false;
+    uart_init(WIFI_UART, WIFI_BAUD);          // also turns the DMA requests on
+    gpio_set_function(WIFI_PIN_TX, GPIO_FUNC_UART_AUX);
+    gpio_set_function(WIFI_PIN_RX, GPIO_FUNC_UART_AUX);
+    gpio_pull_up(WIFI_PIN_RX);
 
-    *addr_out = (uint16_t)pio_sm_get(msx_io_bus.pio_read, msx_io_bus.sm_io_read);
-    return true;
+    wifi_dma_rx = dma_claim_unused_channel(true);
+    dma_channel_config c = dma_channel_get_default_config((uint)wifi_dma_rx);
+    channel_config_set_transfer_data_size(&c, DMA_SIZE_8);
+    channel_config_set_read_increment(&c, false);
+    channel_config_set_write_increment(&c, true);
+    channel_config_set_ring(&c, true, WIFI_RING_BITS);
+    channel_config_set_dreq(&c, uart_get_dreq(WIFI_UART, false));
+    dma_channel_configure((uint)wifi_dma_rx, &c, wifi_ring, &uart_get_hw(WIFI_UART)->dr,
+                          dma_encode_endless_transfer_count(), true);
+
+    wifi_dma_tx = dma_claim_unused_channel(true);
+    c = dma_channel_get_default_config((uint)wifi_dma_tx);
+    channel_config_set_transfer_data_size(&c, DMA_SIZE_8);
+    channel_config_set_read_increment(&c, true);
+    channel_config_set_write_increment(&c, false);
+    channel_config_set_dreq(&c, uart_get_dreq(WIFI_UART, true));
+    dma_channel_configure((uint)wifi_dma_tx, &c, &uart_get_hw(WIFI_UART)->dr, wifi.tx, 0u, false);
+}
+
+// Core 0: applies the writes of the MSX to the network ports.
+static inline void __not_in_flash_func(net_take_writes)(void)
+{
+    while (!pio_sm_is_rx_fifo_empty(pio1, NET_WRITE_SM))
+    {
+        uint32_t v = pio_sm_get(pio1, NET_WRITE_SM);
+        net_write(&net, (v & 1u) != 0u, (uint8_t)(v >> 16));
+    }
+}
+
+// Core 0: with a read pending and the MSX held by /WAIT, tells if it is an I/O read.
+static inline bool __not_in_flash_func(is_io_read)(void)
+{
+    return (sio_hw->gpio_in & (1u << PIN_SLTSL)) != 0u;
+}
+
+// Core 0: answers a read of the network ports.
+static inline void __not_in_flash_func(net_answer)(uint16_t port)
+{
+    net_take_writes();
+    pio_sm_put(msx_bus.pio, msx_bus.sm_read,
+               pio_build_token(true, net_read(&net, (port & 1u) != 0u)));
 }
 
 static inline int16_t __not_in_flash_func(clamp_i16)(int32_t sample)
@@ -1515,13 +1635,10 @@ static inline void __not_in_flash_func(yama_service_psg_io)(void)
         }
     }
 
-    // The secondary PSG is write-only; acknowledge captured I/O reads with a
-    // tri-state token so the bus is never driven.
-    while (pio_try_get_io_read(&io_addr))
-    {
-        pio_sm_put_blocking(msx_io_bus.pio_read, msx_io_bus.sm_io_read,
-                            pio_build_token(false, 0xFFu));
-    }
+    // Every 4 samples (181 us) is enough for the network and spares core 1.
+    static uint32_t turn;
+    if ((++turn & 3u) == 0u)
+        net_service(&net, &wifi);
 }
 
 // -----------------------------------------------------------------------
@@ -1571,7 +1688,7 @@ static void i2s_audio_init(void)
         .data_pin = I2S_DATA_PIN,
         .clock_pin_base = I2S_BCLK_PIN,
         .dma_channel = 0,
-        .pio_sm = 2,  // PIO0 SM2 (SM0/SM1 are the MSX memory bus)
+        .pio_sm = 2,  // PIO1 SM2 (SM1/SM3 capture I/O writes)
     };
     i2s_config.dma_channel = (uint)audio_dma_channel;
 
@@ -1674,9 +1791,7 @@ static void __no_inline_not_in_flash_func(core1_yamanooto_audio)(void)
         }
 
         int16_t *samples = (int16_t *)buffer->buffer->bytes;
-    #if YAMANOOTO_USB_STDIO_DEBUG
         uint32_t render_start_us = time_us_32();
-    #endif
         for (int i = 0; i < SCC_AUDIO_BUFFER_SAMPLES; i++)
         {
             yama_service_psg_io();
@@ -1706,8 +1821,19 @@ static void __no_inline_not_in_flash_func(core1_yamanooto_audio)(void)
             samples[i * 2]     = s;  // left
             samples[i * 2 + 1] = s;  // right
         }
-#if YAMANOOTO_USB_STDIO_DEBUG
         uint32_t render_us = time_us_32() - render_start_us;
+        // Measures for the command MEASURES: how much time core 1 has left
+        if (net.reset_audio)
+        {
+            net.reset_audio = false;
+            net.audio_max_us = net.audio_overruns = 0u;
+        }
+        net.audio_budget_us = (SCC_AUDIO_BUFFER_SAMPLES * 1000000u) / SCC_SAMPLE_RATE;
+        if (render_us > net.audio_max_us)
+            net.audio_max_us = render_us;
+        if (render_us > net.audio_budget_us)
+            ++net.audio_overruns;
+#if YAMANOOTO_USB_STDIO_DEBUG
         audio_debug_last_us = render_us;
         if (render_us > audio_debug_max_us)
             audio_debug_max_us = render_us;
@@ -1859,7 +1985,7 @@ static void __not_in_flash_func(yama_wait_for_expanded_bootstrap)(void)
         0xC7                 // RST 0 -> restart
     };
 
-    msx_pio_bus_init();
+    msx_pio_bus_init(NET_PORTS_OFF);   // the ports are only turned on after the restart
 
     bool restart_detected = false;
     bool init_called = false;
@@ -1945,9 +2071,12 @@ static void __no_inline_not_in_flash_func(yamanooto_run_fmpac)(void)
     // Memory bus (PIO0), I/O bus (PIO1) then audio on core 1. Audio is launched
     // only now, after the bootstrap: an active audio core/DMA perturbs the
     // timing-critical cold-boot expanded-slot handshake.
-    msx_pio_bus_init();
-    msx_pio_io_bus_init();
+    msx_pio_busdir_init();
+    msx_pio_io_bus_init(net_configured_port());
+    msx_pio_bus_init(net_configured_port());
     i2s_audio_init();
+    wifi_uart_init();
+    pio_sm_clear_fifos(pio1, msx_io_bus.sm_io_write);   // old writes, from the boot
     multicore_launch_core1(core1_yamanooto_audio);
 
     while (true)
@@ -1975,9 +2104,16 @@ static void __no_inline_not_in_flash_func(yamanooto_run_fmpac)(void)
             }
         }
 
+        net_take_writes();
+
         if (!pio_sm_is_rx_fifo_empty(msx_bus.pio, msx_bus.sm_read))
         {
             uint16_t addr = (uint16_t)pio_sm_get(msx_bus.pio, msx_bus.sm_read);
+            if (is_io_read())
+            {
+                net_answer(addr);
+                continue;
+            }
 
             // Drain writes that arrived while waiting
             while (pio_try_get_write(&waddr, &wdata))
@@ -2044,7 +2180,11 @@ static void __no_inline_not_in_flash_func(yamanooto_run_simple)(void)
     debug_trace("YAMA plain slot mode (MSX-MUSIC IO only, no FM-PAC BIOS)");
 #endif
 
-    msx_pio_bus_init();
+    // The memory bus first and the I/O bus right after it, not to lose any early write to
+    // the network ports.
+    msx_pio_busdir_init();
+    msx_pio_bus_init(net_configured_port());
+    msx_pio_io_bus_init(net_configured_port());
 
     yama_init_sound_chips();
 #if !YAMANOOTO_USB_STDIO_DEBUG
@@ -2053,8 +2193,9 @@ static void __no_inline_not_in_flash_func(yamanooto_run_simple)(void)
 #else
     debug_trace("YAMA debug plain mode: PSRAM save support skipped");
 #endif
-    msx_pio_io_bus_init();
     i2s_audio_init();
+    wifi_uart_init();
+    pio_sm_clear_fifos(pio1, msx_io_bus.sm_io_write);   // old writes, from the boot
     multicore_launch_core1(core1_yamanooto_audio);
     debug_trace("YAMA run_simple (plain slot, MSX-MUSIC IO only) rom_size=%lu",
                 (unsigned long)active_rom_size);
@@ -2066,9 +2207,16 @@ static void __no_inline_not_in_flash_func(yamanooto_run_simple)(void)
         while (pio_try_get_write(&waddr, &wdata))
             yama_mem_write(waddr, wdata);
 
+        net_take_writes();
+
         if (!pio_sm_is_rx_fifo_empty(msx_bus.pio, msx_bus.sm_read))
         {
             uint16_t addr = (uint16_t)pio_sm_get(msx_bus.pio, msx_bus.sm_read);
+            if (is_io_read())
+            {
+                net_answer(addr);
+                continue;
+            }
 
             // Drain writes that arrived while waiting
             while (pio_try_get_write(&waddr, &wdata))
