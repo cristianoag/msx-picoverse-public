@@ -1,5 +1,18 @@
 # Change Log
 
+## PicoVerse 2350 Explorer v2.70
+
+- **Fixed the transition after the OutRun WaveGame splash.** The 264 KB ASCII8 release copies its startup code from bank 32 to `0xCDB0` but jumps to `0xCC70`, executing 320 bytes of leftover RAM first. Explorer redirects the jump to `0xCDB0` in the staged microSD image only when the WaveGame ROM's SHA-1 matches. The file on the card stays unchanged. To include this release in the host tests, run `tests/wavegame.ps1 -OutrunRom <path>`.
+
+- **Fixed Konami bank switching for Castlevania WaveGame.** Writes anywhere in each switchable 8 KB window now select its bank. The 136 KB ROM writes `0x10` to `0x7000` to map the extra bank before calling `0x6153`. Explorer previously ignored that write. The WaveGame host tests cover this sequence and the existing Konami SCC path for 136 KB and 264 KB images.
+
+- **File Hunter (F3) opens the ROM screen after a download.** A clean save no longer asks for a key: the menu lists the download folder with the file selected and shows the usual ROM/DSK screen, so it can be run at once. ROMs over 4 MB get the same `ROM>4MB: Copy to flash? Y/N` prompt as from the microSD list. `Esc` (or `N`) returns to the same File Hunter results and entry. Failures and warnings (`Saved in root: folder gone.`, `Saved; remove .bak.`) still wait for a key.
+- **Already downloaded entries are not downloaded again.** Selecting a File Hunter result whose file is in the current download folder opens its ROM screen directly. Delete the file to download it again.
+  - New `CMD_FH_OPEN_DOWNLOADED` (`0x46`, `fh_select_downloaded()`) checks the download folder and reuses the last-selection restore to open that folder with the file selected, without writing `PICOVERSE.PVL` (`last_selection_unsaved` keeps the next save from being skipped). The openMSX add-on implements the same command.
+  - Menu: `explorer_fh_run()` returns `EXPLORER_FH_OPEN_ROM` and `open_file_hunter()` shows the ROM screen, then resumes File Hunter.
+  - F5 help and the Explorer manual updated.
+  - Validation: firmware, menu and tool build; the host test suite passes (27/27), including new cases for selecting downloaded files. MSX `_CODE` ends at `0xB832`, 206 bytes below `0xB900`. Not tested on hardware or in an interactive openMSX session.
+
 ## PicoVerse 2350 Explorer v2.69
 
 - Updated the embedded PicoAmp to upstream release 1.17 (`Jzzy-dev/msx-picoplay-picoamp`, tag `1.17`, `3941f68`, 13 Dec 2026), ROM and engine 0.26: AAC and `.M4A` decoding (Helix AAC, 0.24), no freeze on cards with big clusters (0.25), the game link and its K menu (0.26/1.17), on top of the 1.8 work (Network folders, Sonos, lyrics, accented text). The flash-list entry is now `PicoAmp 1.17 by Jzzy` (`PICOAMP_LABEL`); `.PVC` settings saved under the earlier entry names must be set again.

@@ -49,7 +49,7 @@
 
 namespace eval picoverse2350 {
 
-variable version "v2.69"
+variable version "v2.70"
 
 # Flash layout, must match pico/explorer/src/core/explorer.h and tool/src/explorer.c.
 # Offsets are relative to the menu ROM (the firmware's flash_rom pointer).
@@ -168,6 +168,7 @@ variable last_path  ""
 variable last_dir   "/"
 variable last_index 0xFFFF
 variable restore_pending 0
+variable last_unsaved 0      ;# File Hunter set last_path: it is not on the card
 variable rename_pending  ""
 variable move_src   ""      ;# microSD path of the file marked with M
 variable help_db    ""      ;# F5 help pages (help.txt), loaded on first use
@@ -1194,6 +1195,7 @@ proc save_last_selection {} {
 	variable last_source
 	variable last_path
 	variable last_index
+	variable last_unsaved
 	ctrl_set ack 0
 	set idx [query_index]
 	set rec [filtered_rec $idx]
@@ -1207,7 +1209,7 @@ proc save_last_selection {} {
 		set source 1
 		set path [string trimright [lindex $rec 0]]
 	}
-	if {$source == $last_source && $path eq $last_path} {
+	if {!$last_unsaved && $source == $last_source && $path eq $last_path} {
 		ctrl_set ack 1
 		return
 	}
@@ -1217,6 +1219,7 @@ proc save_last_selection {} {
 	set last_source $source
 	set last_path $path
 	set_last_dir
+	set last_unsaved 0
 	ctrl_set ack 1
 }
 
@@ -1225,12 +1228,14 @@ proc load_last_selection {} {
 	variable last_path
 	variable last_dir
 	variable restore_pending
+	variable last_unsaved
 	ctrl_set ack 0
 	ctrl_set mapper 0
 	set last_source 0
 	set last_path ""
 	set last_dir "/"
 	set restore_pending 0
+	set last_unsaved 0
 	set file [sd_host /PICOVERSE.PVL]
 	if {![sd_available] || ![file isfile $file]} return
 	sd_note
@@ -2062,7 +2067,7 @@ proc command {cmd} {
 		20 {help_page_cmd}
 		21 {help_end_cmd}
 		22 {set_download_dir}
-		64 - 65 - 66 - 67 - 69 {set async [fh_command $cmd]}
+		64 - 65 - 66 - 67 - 69 - 70 {set async [fh_command $cmd]}
 	}
 	if {!$async && $cmd != 14 && $cmd != 16} {ctrl_set cmd 0}
 }
@@ -2491,9 +2496,42 @@ proc fh_command {cmd} {
 			}
 			ctrl_set audio 1
 		}
+		70 {ctrl_set audio [fh_select_downloaded]}
 	}
 	if {!$async} {ctrl_set status $magic}
 	return $async
+}
+
+# When the selected entry is already in the download folder, mark it as the
+# entry the next microSD list opens on, like the firmware's fh_select_downloaded().
+proc fh_select_downloaded {} {
+	variable fh_catalog
+	variable fh_message
+	variable fh_type
+	variable dsk_support
+	variable last_source
+	variable last_path
+	variable last_unsaved
+	variable restore_pending
+	ctrl_set ack 0
+	set index [query_index]
+	if {$index >= [llength $fh_catalog] || $fh_message || ![sd_available]} {return 0}
+	lassign [download_dir_resolve] dir missing
+	set path [sd_join $dir [fh_download_name [lindex $fh_catalog $index 0] $fh_type]]
+	set host [sd_host $path]
+	if {![file isfile $host]} {return 0}
+	set size [file size $host]
+	if {$fh_type == 1} {
+		if {!$dsk_support || $size == 0 || $size % 368640 != 0 || $size > 0x400000 - 1024} {return 0}
+	} elseif {$size < 8192} {
+		return 0
+	}
+	set last_source 2
+	set last_path $path
+	set_last_dir
+	set restore_pending 1
+	set last_unsaved 1
+	return 1
 }
 
 proc fh_start_list {text type} {
@@ -2722,7 +2760,13 @@ proc fh_dl_done {ok msg} {
 	free_cache_reset
 	if {$good} {
 		ctrl_set mapper 100
-		fh_text [expr {[dict get $dl missing] ? "Saved in root: folder gone. Press key." : "Saved to microSD. Press key."}]
+		# 1 makes the menu open the ROM screen of the saved file.
+		set good [fh_select_downloaded]
+		if {[dict get $dl missing]} {
+			fh_text "Saved in root: folder gone. Press key."
+		} else {
+			fh_text [expr {$good ? "" : "Saved to microSD. Press key."}]
+		}
 	} else {
 		fh_text $error
 	}
@@ -3327,6 +3371,7 @@ proc reset_pico {} {
 	set job ""
 	set flash_copy_pending ""
 	set restore_pending 0
+	set last_unsaved 0
 	set rename_pending ""
 	set move_src ""
 	set last_index 0xFFFF

@@ -33,7 +33,7 @@ CCFLAGS := -g
 endif
 
 # Application metadata
-VERSION ?= v2.69
+VERSION ?= v2.70
 
 # Project files
 SOURCES := explorer.c

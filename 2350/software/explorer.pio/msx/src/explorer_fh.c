@@ -38,7 +38,7 @@ static unsigned char fh_net_state;
 
 static void fh_redraw(void);
 static void fh_read_status_text(void);
-static void fh_show_detail(unsigned int index);
+static unsigned char fh_show_detail(unsigned int index);
 static void fh_update_message_row_text(void);
 static void fh_wait_ready_status(const char *text);
 static void fh_refresh_network_status(unsigned char force);
@@ -392,19 +392,29 @@ static void fh_render_detail_screen(const ExplorerFHRecord *record)
     fh_render_detail_footer();
 }
 
-static void fh_show_detail(unsigned int index)
+// Returns how to leave File Hunter: 0 stays, EXPLORER_FH_OPEN_ROM shows the ROM
+// screen of the (now or already) downloaded entry, SOURCE_MODE_SD picks the folder.
+static unsigned char fh_show_detail(unsigned int index)
 {
     unsigned int row;
     ExplorerFHRecord *record;
     char key;
+    unsigned char saved;
 
     if (fh_message_row || index >= fh_total_files || (index / FILES_PER_PAGE) != fh_current_page) {
-        return;
+        return 0;
     }
     row = index % FILES_PER_PAGE;
     record = &fh_records[row];
     if (record->name[0] == '\0' || (record->flags & EXPLORER_FH_FLAG_MESSAGE) != 0) {
-        return;
+        return 0;
+    }
+    // Already in the download folder: no download, straight to the ROM screen.
+    fh_write_selected_index(index);
+    Poke(CTRL_CMD, CMD_FH_OPEN_DOWNLOADED);
+    fh_wait_ready();
+    if (Peek(CTRL_FH_RESULT)) {
+        return EXPLORER_FH_OPEN_ROM;
     }
 
     fh_render_detail_screen(record);
@@ -413,17 +423,17 @@ static void fh_show_detail(unsigned int index)
         key = (char)bios_chget_quiet();
         if (key == 27) {
             fh_redraw();
-            return;
+            return 0;
         }
         if (key == 'a' || key == 'A') {
             // Leave File Hunter for the microSD list to pick the download folder.
             menu_pick_download = 1;
-            return;
+            return SOURCE_MODE_SD;
         }
         if (key == MENU_KEY_F5_HELP) {
             helpMenu(HELP_PAGE_FILEHUNTER);
             if (menu_pending_key) {
-                return;
+                return 0;
             }
             fh_render_detail_screen(record);
         }
@@ -434,15 +444,18 @@ static void fh_show_detail(unsigned int index)
         }
         if (key == 13 || key == ' ') {
             fh_download(index);
+            // Set when the saved file's ROM screen can be shown.
+            saved = Peek(CTRL_FH_RESULT);
             fh_read_status_text();
+            // Only errors and warnings have a text; a clean save goes straight on.
             if (fh_status_text[0] != '\0') {
                 menu_ui_wait_key_with_blinking_status(fh_status_text);
-            } else {
-                menu_ui_wait_key_with_blinking_status(Peek(CTRL_FH_RESULT) ?
-                    "Saved to microSD. Press key." : "Download/save failed. Press key.");
+            }
+            if (saved) {
+                return EXPLORER_FH_OPEN_ROM;
             }
             fh_redraw();
-            return;
+            return 0;
         }
     }
 }
@@ -458,6 +471,7 @@ static unsigned int fh_resume_index;
 unsigned char explorer_fh_run(unsigned char resume)
 {
     char key;
+    unsigned char leave = 0;
     char search_query[EXPLORER_FH_MAX_QUERY + 1];
     char active_query[EXPLORER_FH_MAX_QUERY + 1];
     const char *retrieving_status = menu_ui_status_text("Retrieving...", "Retrieving File Hunter list...");
@@ -565,25 +579,12 @@ unsigned char explorer_fh_run(unsigned char resume)
                 break;
             case 'a':
             case 'A':
-                strcpy(fh_resume_query, active_query);
-                fh_resume_page = fh_current_page;
-                fh_resume_index = fh_current_index;
                 menu_pick_download = 1;
-                frame_rendered = 0;
-                return SOURCE_MODE_SD;
+                leave = SOURCE_MODE_SD;
+                break;
             case 13:
             case ' ':
-                if (!fh_message_row) {
-                    fh_show_detail(fh_current_index);
-                    if (menu_pick_download) {
-                        // A on the detail screen: pick the download folder, then come back here.
-                        strcpy(fh_resume_query, active_query);
-                        fh_resume_page = fh_current_page;
-                        fh_resume_index = fh_current_index;
-                        frame_rendered = 0;
-                        return SOURCE_MODE_SD;
-                    }
-                }
+                leave = fh_show_detail(fh_current_index);
                 break;
             case 'c':
             case 'C':
@@ -594,6 +595,14 @@ unsigned char explorer_fh_run(unsigned char resume)
             case 27:
                 frame_rendered = 0;
                 return SOURCE_MODE_ALL;
+        }
+        if (leave) {
+            // Show the ROM screen, or pick the download folder (A), then come back here.
+            strcpy(fh_resume_query, active_query);
+            fh_resume_page = fh_current_page;
+            fh_resume_index = fh_current_index;
+            frame_rendered = 0;
+            return leave;
         }
     }
 }

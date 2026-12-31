@@ -128,10 +128,10 @@ static const char help80_hunter[] =
     HELP_L("C               Switch between 40 and 80 columns.")
     HELP_L("ESC             Back to the Explorer list.   F1 / F2   Flash / microSD list.")
     HELP_H("Detail screen")
-    HELP_L("ENTER / SPACE   Download the file into the download folder (root by default).")
+    HELP_L("ENTER / SPACE   Download into the download folder, then open the ROM screen.")
     HELP_L("A               Choose the download folder (shown on this screen).")
     HELP_L("ESC             Back to the result list.")
-    "Open the F2 list afterwards to run what you downloaded.";
+    "A file already in that folder skips this screen and opens the ROM screen.";
 
 static const char help80_about[] =
     HELP_H("About Explorer")
@@ -241,10 +241,10 @@ static const char help40_hunter[] =
     HELP_L("ESC         Back to Explorer")
     HELP_L("F1/F2       Go to flash / SD list")
     HELP_H("Detail screen")
-    HELP_L("ENTER/SPACE Download to the folder")
+    HELP_L("ENTER/SPACE Download and open it")
     HELP_L("A           Choose the download folder")
     HELP_L("ESC         Back to the list")
-    "Open F2 afterwards to run the file.";
+    "Downloaded files open directly.";
 
 static const char help40_about[] =
     HELP_H("About Explorer")

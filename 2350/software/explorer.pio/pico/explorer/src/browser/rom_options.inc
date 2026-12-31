@@ -257,7 +257,7 @@ static void process_save_last_selection_request(void) {
         trim_name_copy(path, rec->Name);
     }
 
-    if (source == last_selection_source && strcmp(path, last_selection_path) == 0) {
+    if (!last_selection_unsaved && source == last_selection_source && strcmp(path, last_selection_path) == 0) {
         ctrl_ack_value = 1; // already stored, keep the card untouched
         return;
     }
@@ -293,6 +293,7 @@ static void process_save_last_selection_request(void) {
     last_selection_source = source;
     strcpy(last_selection_path, path);
     split_last_selection_dir();
+    last_selection_unsaved = false;
     ctrl_ack_value = 1;
 }
 
@@ -304,6 +305,7 @@ static void process_load_last_selection_request(void) {
     last_selection_dir[0] = '/';
     last_selection_dir[1] = '\0';
     last_selection_restore_pending = false;
+    last_selection_unsaved = false;
 
     quiesce_mp3_core1_before_sd_work();
     if (!sd_mount_card()) {

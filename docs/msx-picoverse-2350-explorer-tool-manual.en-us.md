@@ -434,8 +434,7 @@ Line 23 uses the same evenly spaced F-key options as the flash and microSD lists
 
 - **Up/Down**: Move through the result list.
 - **Left/Right**: Change result pages.
-- **Enter**: Open the selected ROM detail screen.
-- **Space**: Quick-run the selected ROM with saved `.PVC` options or default settings. If the ROM is on microSD and its mapper has not been detected yet, Explorer detects it before launching.
+- **Enter / Space**: Open the detail screen of the selected result, or its ROM screen when the file is already in the download folder (see [ROM/DSK detail and download workflow](#romdsk-detail-and-download-workflow)).
 - **/**: Search File Hunter. Type a query and press Enter to load matching results. Press Esc at the search prompt to cancel.
 - **T**: Switch between the ROM and `.DSK` catalogs. The current search is run again in the other catalog; with no search, the latest releases are listed.
 - **A**: Choose the download folder. File Hunter opens the microSD list: open the folder with `ENTER` and press `A` there (the highlighted entry is not used, only the folder you have opened); you return to the same File Hunter results. Also works on the detail screen. See [File Hunter download folder](#file-hunter-download-folder).
@@ -464,7 +463,7 @@ If the ESP module is not connected to WiFi, the browser reports an offline state
 
 ### ROM/DSK detail and download workflow
 
-Selecting a File Hunter result opens a detail screen showing:
+Selecting a File Hunter result that is not yet in the download folder opens a detail screen showing:
 
 - ROM or DSK name.
 - Size.
@@ -475,7 +474,11 @@ Line 23 shows only the relevant detail controls: `ESC Back`, `ENTER Save`, and `
 
 Press Enter or Space on the detail screen to download the selected file. Explorer streams received chunks directly to microSD, so ROM downloads are no longer limited to 4 MB or the PSRAM capacity. Line 24 shows `Download: NN%`, followed by `Finalizing microSD file...` while the completed file is closed and published with File Hunter's filename and a `.ROM` or `.DSK` extension.
 
-When the save succeeds, line 24 shows "Saved to microSD. Press key." Failures and cleanup warnings appear in the same status area, not in the main detail screen. Press any key to return to the File Hunter list. The Explorer root microSD list is refreshed after a successful save, so returning to `F2` lets you find the downloaded file and run it through the normal PSRAM or confirmed flash-copy path.
+When the save succeeds, Explorer opens the ROM (or DSK) screen of the downloaded file right away, with the same options and `Run` action as from the microSD list. A ROM larger than 4 MB shows the `ROM>4MB: Copy to flash? Y/N` prompt instead, exactly as when it is selected in the microSD list. `Esc` on the ROM screen (or `N` on the prompt) returns to the same File Hunter results and entry.
+
+A result whose file is already in the current download folder is not downloaded again: selecting it opens its ROM screen (or the copy-to-flash prompt) directly. To download it again, delete the file first (`D` in the `F2` list).
+
+Failures and cleanup warnings appear on line 24, not in the main detail screen; press any key to continue.
 
 A `.DSK` download is saved only if Explorer can boot it: its size must be a multiple of 360 KB and at most 4 MB minus 1 KB (see [Running .DSK disk images](#running-dsk-disk-images)). Other disk images, such as 180 KB single-sided disks, are rejected after the download with "Unsupported DSK size" and are not written to the card.
 

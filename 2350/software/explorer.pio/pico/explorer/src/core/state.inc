@@ -134,6 +134,7 @@ static uint8_t last_selection_source = 0;
 static char last_selection_path[SD_PATH_MAX];
 static char last_selection_dir[SD_PATH_MAX] = "/";
 static bool last_selection_restore_pending = false;
+static bool last_selection_unsaved = false; // Set by File Hunter: the path above is not on the card
 static uint8_t ctrl_status_value = CTRL_MAGIC;
 static volatile bool refresh_requested = false;
 static volatile bool refresh_in_progress = false;

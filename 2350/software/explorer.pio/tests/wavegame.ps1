@@ -1,4 +1,4 @@
-param([string]$CC = "gcc")
+param([string]$CC = "gcc", [string]$OutrunRom)
 $ErrorActionPreference = "Stop"
 $root = Split-Path $PSScriptRoot
 $explorer = Join-Path $root "pico\explorer"
@@ -9,7 +9,7 @@ $work = Join-Path $PSScriptRoot (".wavegame-" + [guid]::NewGuid().ToString("N"))
 New-Item -ItemType Directory $work | Out-Null
 
 function Get-CFunction([string]$name) {
-    $match = [regex]::Match($firmware, "(?m)^static[^\r\n]*\b$name\b\)?\s*\([^;{]*\)\s*\{")
+    $match = [regex]::Match($firmware, "(?m)^(?:static|void)[^\r\n]*\b$name\b\)?\s*\([^;{]*\)\s*\{")
     if (!$match.Success) { throw "Cannot find production function $name" }
     $end = $match.Index + $match.Length
     $depth = 1
@@ -51,6 +51,19 @@ try {
     if ($LASTEXITCODE -ne 0) { throw "WaveGame protocol host compilation failed" }
     & $exe
     if ($LASTEXITCODE -ne 0) { throw "WaveGame protocol regression failed" }
+
+    # Part 3: bank selection and reads from the appended WaveGame bank.
+    $code = [regex]::Match($firmware, 'typedef struct \{[^}]*\}\s*bank8_ctx_t;').Value + "`n"
+    foreach ($name in @("handle_konami_write", "handle_konamiscc_write", "handle_ascii8_write",
+        "handle_ascii16_write", "banked8_loop", "loadrom_ascii16", "patch_outrun_wavegame")) {
+        $code += (Get-CFunction $name) + "`n"
+    }
+    [IO.File]::WriteAllText((Join-Path $work "wavegame-banks.h"), $code)
+    $exe = Join-Path $work "wavegame_banks.exe"
+    & $CC -std=gnu11 -O1 -Wall -Wextra -Werror -I $work -I (Join-Path $explorer "src") (Join-Path $PSScriptRoot "wavegame_banks.c") -o $exe
+    if ($LASTEXITCODE -ne 0) { throw "WaveGame bank test compilation failed" }
+    if ($OutrunRom) { & $exe $OutrunRom } else { & $exe }
+    if ($LASTEXITCODE -ne 0) { throw "WaveGame bank regression failed" }
 } finally {
     Remove-Item -LiteralPath $work -Recurse -Force
 }

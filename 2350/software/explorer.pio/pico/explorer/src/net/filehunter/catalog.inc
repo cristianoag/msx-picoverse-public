@@ -906,7 +906,42 @@ static bool fh_publish_download(const fh_sd_download_t *download)
         snprintf(fh_wifi_status_text, sizeof(fh_wifi_status_text), "Save rename failed: %u", (unsigned)fr);
         return false;
     }
-    fh_copy_status_prefix("Saved to microSD. Press key.");
+    // No text on a clean save: the menu goes straight to the ROM screen.
+    fh_wifi_status_text[0] = '\0';
+    return true;
+}
+
+// When the selected entry is in the download folder, mark it as the entry the
+// next microSD list opens on, so the menu can show its ROM screen. It reuses the
+// last-selection restore without writing it to the card.
+static bool __noinline fh_select_downloaded(void)
+{
+    char path[FH_DOWNLOAD_PATH_SIZE];
+    char dir[FH_DOWNLOAD_DIR_MAX + 1u];
+    bool dir_missing = false;
+    FILINFO info;
+
+    ctrl_ack_value = 0;
+    if (fh_selected_index >= fh_catalog_count) return false;
+    fh_quiesce_audio_for_qmi();
+    if (!sd_mount_card()) return false;
+    fh_download_dir_resolve(dir, &dir_missing);
+    if (!fh_build_download_path(fh_catalog[fh_selected_index].name, fh_active_type, dir, path, sizeof(path)) ||
+        strlen(path) >= sizeof(last_selection_path) ||
+        f_stat(path, &info) != FR_OK || (info.fattrib & AM_DIR) != 0) {
+        return false;
+    }
+    // Only files the microSD list shows can be selected there.
+    if (fh_active_type == FH_TYPE_DSK
+            ? !dsk_support_available() || !dsk_size_supported((uint32_t)info.fsize)
+            : info.fsize < MIN_ROM_SIZE) {
+        return false;
+    }
+    last_selection_source = SOURCE_MODE_SD;
+    strcpy(last_selection_path, path);
+    split_last_selection_dir();
+    last_selection_restore_pending = true;
+    last_selection_unsaved = true;
     return true;
 }
 
@@ -980,16 +1015,12 @@ static bool fh_download_selected(void)
     fatfs_set_fattime_override(0u);
     if (ok) {
         fh_progress_percent = 100;
-        fh_result = 1;
-        // Open the microSD list in the folder the file went to.
-        if (strcmp(save_dir, "/") == 0) {
-            set_root_path();
-        } else {
-            strcpy(sd_current_path, save_dir);
-        }
-        refresh_requested = true;
+        // 1 makes the menu open the ROM screen of the saved file.
+        fh_result = fh_select_downloaded() ? 1u : 0u;
         if (dir_missing) {
             fh_copy_status_prefix("Saved in root: folder gone. Press key.");
+        } else if (!fh_result && !fh_wifi_status_text[0]) {
+            fh_copy_status_prefix("Saved to microSD. Press key.");
         }
     } else {
         FRESULT fr = f_unlink(download.temp_path);

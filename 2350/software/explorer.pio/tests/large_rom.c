@@ -33,7 +33,8 @@ typedef enum { FR_OK, FR_DISK_ERR, FR_NO_FILE, FR_NO_PATH, FR_EXIST } FRESULT;
 typedef uint32_t DWORD;
 typedef struct { uint32_t csize; } FATFS;
 typedef struct { FILE *file; } FIL;
-typedef struct { uint16_t fdate, ftime; } FILINFO;
+typedef struct { uint16_t fdate, ftime; FSIZE_t fsize; uint8_t fattrib; } FILINFO;
+#define AM_DIR 0x10u
 typedef bool (*fh_http_body_callback_t)(const uint8_t *, uint16_t, void *);
 static bool fh_deliver_http_body(const uint8_t *, uint16_t, fh_http_decoder_t *, fh_http_body_callback_t, void *);
 
@@ -48,10 +49,12 @@ static uint16_t fh_progress_percent, fh_selected_index, fh_catalog_count = 1;
 static uint8_t fh_active_type, fh_result, fh_tcp_last_error;
 static char fh_active_query[FH_QUERY_SIZE];
 static struct { char name[ROM_NAME_MAX + 1]; uint16_t size_kb; } fh_catalog[1];
-static bool refresh_requested, root_selected, mounted = true;
-static char sd_current_path[SD_PATH_MAX] = "/";
+static bool mounted = true;
 static char mock_download_dir[FH_DOWNLOAD_DIR_MAX + 1u] = "/";
 static bool mock_dir_missing;
+static char last_selection_path[SD_PATH_MAX], last_selection_dir[SD_PATH_MAX];
+static uint8_t last_selection_source, ctrl_ack_value;
+static bool last_selection_restore_pending, last_selection_unsaved;
 static bool sd_mounted, have_free_fs = true;
 static uint8_t sd_mounted_partition, ctrl_sd_partition_info[CTRL_SD_PARTITION_INFO_SIZE];
 static DWORD free_clusters;
@@ -152,7 +155,18 @@ static void fatfs_set_fattime_override(uint32_t time) { fattime_override = time;
 static uint32_t file_download_fattime(uint32_t time) { return time; }
 static void sd_activity_note(void) {}
 static bool sd_mount_card(void) { return mounted; }
-static void set_root_path(void) { root_selected = true; }
+static bool dsk_support_available(void) { return true; }
+static FRESULT f_stat(const char *path, FILINFO *info) {
+    char host[1024];
+    host_path(path, host, sizeof(host));
+    FILE *file = fopen(host, "rb");
+    if (!file) return FR_NO_FILE;
+    assert(fseek(file, 0, SEEK_END) == 0);
+    info->fsize = (FSIZE_t)ftell(file);
+    info->fattrib = 0;
+    assert(fclose(file) == 0);
+    return FR_OK;
+}
 // The firmware resolves the saved folder (and checks it still exists) on the card.
 static void fh_download_dir_resolve(char *out, bool *missing) {
     *missing = mock_dir_missing;
@@ -467,10 +481,10 @@ static void reset_download(uint64_t size) {
     fh_active_type = FH_TYPE_ROM;
     fh_result = fh_tcp_last_error = 0;
     fh_progress_percent = previous_progress = 0;
-    refresh_requested = root_selected = false;
+    last_selection_restore_pending = last_selection_unsaved = false;
+    last_selection_path[0] = '\0';
     strcpy(mock_download_dir, "/");
     mock_dir_missing = false;
-    strcpy(sd_current_path, "/");
     mounted = transport_ok = true;
     fail_write_at = 0;
     short_write = fail_publish = false;
@@ -507,12 +521,13 @@ static void assert_rom_file(const char *path, uint64_t size) {
         offset += n;
     }
     assert(!ferror(file) && fclose(file) == 0 && offset == size);
-    assert(fh_result == 1 && fh_progress_percent == 100 && refresh_requested && root_selected);
+    assert(fh_result == 1 && fh_progress_percent == 100);
+    assert(last_selection_restore_pending && last_selection_unsaved && strcmp(last_selection_path, path) == 0);
     assert(opened_fattime != 0 && fattime_override == 0 && service_count > 0);
 }
 
 static void assert_download_failed(void) {
-    assert(fh_result == 0 && !refresh_requested && !root_selected && fattime_override == 0);
+    assert(fh_result == 0 && !last_selection_restore_pending && fattime_override == 0);
     assert(!file_exists("/Large.ROM.part") && fh_wifi_status_text[0]);
 }
 
@@ -523,8 +538,22 @@ static void test_downloads(void) {
         assert(fh_download_selected());
         assert_rom_file("/Large.ROM", sizes[i]);
         assert(!file_exists("/Large.ROM.part") && !file_exists("/Large.ROM.bak"));
-        assert(strcmp(fh_wifi_status_text, "Saved to microSD. Press key.") == 0);
+        assert(fh_wifi_status_text[0] == '\0'); // A clean save asks for no key.
     }
+
+    // An entry already in the download folder is selected without downloading.
+    last_selection_restore_pending = false;
+    http_count = 0;
+    assert(fh_select_downloaded() && http_count == 0 && last_selection_restore_pending);
+    assert(last_selection_source == SOURCE_MODE_SD && strcmp(last_selection_dir, "/") == 0);
+    reset_download(8192);
+    assert(!fh_select_downloaded() && !last_selection_restore_pending);
+    write_old_file("/Large.ROM"); // Too small for the microSD list.
+    write_old_file("/Disk.DSK");
+    assert(!fh_select_downloaded());
+    fh_active_type = FH_TYPE_DSK;
+    strcpy(fh_catalog[0].name, "Disk");
+    assert(!fh_select_downloaded() && !last_selection_restore_pending);
     reset_download(4194304u + 37u);
     metadata_mode = META_FALLBACK;
     fh_catalog[0].size_kb = 4097;
@@ -615,8 +644,9 @@ static void test_downloads(void) {
         strcpy(mock_download_dir, "/TFH");
         assert(fh_download_selected());
         assert(file_exists("/TFH/Large.ROM") && !file_exists("/Large.ROM") && !file_exists("/TFH/Large.ROM.part"));
-        assert(strcmp(sd_current_path, "/TFH") == 0 && !root_selected && refresh_requested && fh_result == 1);
-        assert(strcmp(fh_wifi_status_text, "Saved to microSD. Press key.") == 0);
+        assert(strcmp(last_selection_path, "/TFH/Large.ROM") == 0 && strcmp(last_selection_dir, "/TFH") == 0 &&
+               fh_result == 1);
+        assert(fh_wifi_status_text[0] == '\0');
         host_path("/TFH/Large.ROM", host, sizeof(host));
         assert(remove(host) == 0);
 
@@ -625,7 +655,7 @@ static void test_downloads(void) {
         strcpy(mock_download_dir, "/TFH");
         mock_dir_missing = true;
         assert(fh_download_selected());
-        assert(file_exists("/Large.ROM") && root_selected);
+        assert(file_exists("/Large.ROM") && strcmp(last_selection_path, "/Large.ROM") == 0);
         assert(strcmp(fh_wifi_status_text, "Saved in root: folder gone. Press key.") == 0);
 
         // The longest folder plus the longest name still fits the save path.

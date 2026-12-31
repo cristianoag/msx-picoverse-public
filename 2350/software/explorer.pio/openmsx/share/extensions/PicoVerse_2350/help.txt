@@ -78,10 +78,10 @@
 80 4 L C               Switch between 40 and 80 columns.
 80 4 L ESC             Back to the Explorer list.   F1 / F2   Flash / microSD list.
 80 4 H Detail screen
-80 4 L ENTER / SPACE   Download the file into the download folder (root by default).
+80 4 L ENTER / SPACE   Download into the download folder, then open the ROM screen.
 80 4 L A               Choose the download folder (shown on this screen).
 80 4 L ESC             Back to the result list.
-80 4 L Open the F2 list afterwards to run what you downloaded.
+80 4 L A file already in that folder skips this screen and opens the ROM screen.
 80 5 H About Explorer
 80 5 L PicoVerse 2350 Explorer for MSX, by Cristiano Goncalves (The Retro Hacker).
 80 5 L Project: https://github.com/cristianoag/msx-picoverse-public
@@ -170,10 +170,10 @@
 40 4 L ESC         Back to Explorer
 40 4 L F1/F2       Go to flash / SD list
 40 4 H Detail screen
-40 4 L ENTER/SPACE Download to the folder
+40 4 L ENTER/SPACE Download and open it
 40 4 L A           Choose the download folder
 40 4 L ESC         Back to the list
-40 4 L Open F2 afterwards to run the file.
+40 4 L Downloaded files open directly.
 40 5 H About Explorer
 40 5 L PicoVerse 2350 Explorer for MSX
 40 5 L by Cristiano Goncalves

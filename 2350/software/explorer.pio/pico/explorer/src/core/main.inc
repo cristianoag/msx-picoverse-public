@@ -220,6 +220,8 @@ int __no_inline_not_in_flash_func(main)()
     if (!wavegame_active && (cartridge_audio || psg_emulation))
         prepare_rom_audio_handoff_pool();
     if (wavegame_active) {
+        if (mapper == MAPPER_DETECT_ASCII8)
+            patch_outrun_wavegame(sd_rom_region.ptr, active_rom_size);
         // The I/O read responder is needed for the WaveGame V2 handshake and
         // status reads on port 0x92 (it also brings up the write captor).
         msx_pio_io_bus_init();

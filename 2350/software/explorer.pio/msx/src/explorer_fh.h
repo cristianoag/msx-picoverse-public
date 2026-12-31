@@ -10,6 +10,9 @@
 #ifndef EXPLORER_FH_H
 #define EXPLORER_FH_H
 
+// explorer_fh_run result: show the ROM screen of a downloaded entry, then resume.
+#define EXPLORER_FH_OPEN_ROM 0xFF
+
 unsigned char explorer_fh_run(unsigned char resume);
 
 #endif

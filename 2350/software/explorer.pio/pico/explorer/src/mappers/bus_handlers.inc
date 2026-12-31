@@ -295,9 +295,10 @@ static inline void __not_in_flash_func(handle_konamiscc_write)(uint16_t addr, ui
 static inline void __not_in_flash_func(handle_konami_write)(uint16_t addr, uint8_t data, void *ctx)
 {
     uint8_t *regs = ((bank8_ctx_t *)ctx)->bank_regs;
-    if      (addr >= 0x6000u && addr <= 0x67FFu) regs[1] = data;
-    else if (addr >= 0x8000u && addr <= 0x87FFu) regs[2] = data;
-    else if (addr >= 0xA000u && addr <= 0xA7FFu) regs[3] = data;
+    // Non-SCC Konami decodes the entire 8 KB window. Castlevania WaveGame
+    // selects its appended bank at 0x7000, then uses 0x6000 in the game.
+    if (addr >= 0x6000u && addr < 0xC000u)
+        regs[(addr - 0x4000u) >> 13] = data;
 }
 
 static inline void __not_in_flash_func(handle_ascii8_write)(uint16_t addr, uint8_t data, void *ctx)

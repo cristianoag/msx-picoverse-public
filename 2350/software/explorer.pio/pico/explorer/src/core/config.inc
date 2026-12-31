@@ -99,6 +99,7 @@
 #define CMD_FH_WIFI_STATUS 0x43 // Command: File Hunter WiFi status from menu ROM
 #define CMD_FH_WIFI_CONFIG 0x44 // Command: File Hunter WiFi setup from menu ROM
 #define CMD_FH_DOWNLOAD_DIR 0x45 // Command: put the File Hunter download folder in the status text
+#define CMD_FH_OPEN_DOWNLOADED 0x46 // Command: select an already downloaded entry for the next microSD list
 
 #define FH_CTRL_BASE    0xBFF0
 #define FH_COUNT_L      (FH_CTRL_BASE + 0)

@@ -3,6 +3,23 @@
 // Part of the Explorer firmware translation unit: this file is #included by
 // explorer.c (see the feature list there) and is not compiled on its own.
 
+// OutRun WaveGame copies its RAM entry to CDB0h from ASCII8 bank 32, but
+// jumps to CC70h after the splash. On warm boot those 320 intervening bytes
+// can contain arbitrary instructions. Correct only this dump in staged PSRAM.
+static void patch_outrun_wavegame(uint8_t *image, uint32_t size)
+{
+    if (size != 33u * 8192u) return;
+    static const uint8_t sha1[20] = {
+        0xa8, 0x24, 0x43, 0xe4, 0xe3, 0x40, 0x6c, 0xcc, 0x82, 0xa2,
+        0x75, 0xfa, 0x86, 0x2c, 0xa9, 0xd8, 0xf8, 0x71, 0x28, 0x05
+    };
+    uint8_t digest[20];
+    sha1_from_buffer(image, size, digest);
+    if (memcmp(digest, sha1, sizeof(digest)) != 0) return;
+    image[0x24] = 0xB0;
+    image[0x25] = 0xCD;
+}
+
 // Per-ROM boot patch: the launched game's cartridge INIT is redirected through a
 // small stub that applies the 50/60Hz and CPU speed options before jumping to the
 // original entry point. The menu cannot do this itself because the warm RST 00h

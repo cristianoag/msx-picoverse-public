@@ -9,6 +9,7 @@ static void fh_set_catalog_message(const char *message);
 static void fh_set_empty_catalog_message(void);
 static void fh_build_page_buffer(void);
 static bool fh_download_selected(void);
+static bool fh_select_downloaded(void);
 static void fh_update_wifi_status_text(void);
 static void nexus_tracker_checkin_once(void);
 
@@ -64,6 +65,12 @@ static void __not_in_flash_func(handle_menu_fh_command)(uint8_t data, explorer_m
         fh_result = 0;
         if (!fh_download_selected())
             fh_result = 0u;
+    }
+    else if (data == CMD_FH_OPEN_DOWNLOADED)
+    {
+        fh_selected_index = (uint16_t)((uint8_t)fh_query[0]) |
+                            (uint16_t)(((uint8_t)fh_query[1]) << 8);
+        fh_result = fh_select_downloaded() ? 1u : 0u;
     }
     else if (data == CMD_FH_WIFI_STATUS)
     {
@@ -277,7 +284,7 @@ static inline void __not_in_flash_func(handle_menu_write_explorer)(uint16_t addr
             process_save_last_selection_request();
         }
         else if (data == CMD_FH_LIST_PAGE || data == CMD_FH_SEARCH ||
-                 data == CMD_FH_DOWNLOAD || data == CMD_FH_WIFI_STATUS ||
+                 data == CMD_FH_DOWNLOAD || data == CMD_FH_OPEN_DOWNLOADED || data == CMD_FH_WIFI_STATUS ||
                  data == CMD_FH_WIFI_CONFIG || data == CMD_FH_DOWNLOAD_DIR)
         {
             cancel_refresh_work();

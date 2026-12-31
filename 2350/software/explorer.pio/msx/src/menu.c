@@ -494,14 +494,26 @@ static void move_file(void) {
 
 // open_file_hunter - Run File Hunter and show the list it hands back to. File
 // Hunter can ask for the download folder to be picked (A there): it returns the
-// microSD list with menu_pick_download set.
+// microSD list with menu_pick_download set. For a downloaded entry it asks for
+// the ROM screen, which needs the entry selected in the microSD list.
 static void open_file_hunter(unsigned char resume) {
     unsigned char return_shortcut = menu_shortcut_selection;
     unsigned char next_source;
 
     menu_move_pending = 0;
     menu_pick_download = 0;
-    next_source = explorer_fh_run(resume);
+    while ((next_source = explorer_fh_run(resume)) == EXPLORER_FH_OPEN_ROM) {
+        restore_pending = 1;
+        switch_menu_source(SOURCE_MODE_SD);
+        if (Peek(CTRL_ACK) != CTRL_MAGIC || read_match_index() >= totalFiles) {
+            return; // not listed (too many files): stay in the folder
+        }
+        show_rom_screen((unsigned int)currentIndex);
+        if (menu_pending_key) {
+            return; // 1/2/3/F4 pressed from its help
+        }
+        resume = 1;
+    }
     if (next_source == SOURCE_MODE_ALL) {
         next_source = return_shortcut == MENU_SHORTCUT_MICROSD ? SOURCE_MODE_SD : SOURCE_MODE_FLASH;
     }
