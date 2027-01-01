@@ -193,6 +193,8 @@ static void build_record_row(const ROMRecord *record, const char *name_override,
             source = "SD";
         } else if (record_mapper_code(record->Mapper) == 23) {
             type_label = " DSK";
+        } else if (record_mapper_code(record->Mapper) >= SMS_SEGA) {
+            type_label = " SMS";
         }
         build_record_size_text(record->Size, size_text);
     }
@@ -1130,6 +1132,19 @@ void loadGame(int index, unsigned char quick_run)
         return;
     }
     Poke(MP3_CTRL_CMD, MP3_CMD_STOP);
+    if (record_mapper_code(record->Mapper) >= SMS_SEGA) {
+        typedef void (*SmsLauncher)(char *);
+        static char error[24];
+        Poke(CTRL_QUERY_BASE+11, quick_run);
+        POKE_U16(CTRL_QUERY_BASE, index);
+        if (run_ctrl_cmd(SMS_OPEN)) {
+            ((SmsLauncher)SMS_WINDOW)(error);
+            run_ctrl_cmd(SMS_CLOSE);
+        } else strcpy(error, "SMS error");
+        menu_ui_wait_key_with_blinking_status(error);
+        menu_ui_clear_last_line();
+        return;
+    }
     if (record_needs_flash(record)) {
         menu_ui_print_last_line_text("ROM>4MB: Copy to flash? Y/N");
         if ((bios_chget_quiet() | 0x20) != 'y') {

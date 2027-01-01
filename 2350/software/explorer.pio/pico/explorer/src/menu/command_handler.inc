@@ -152,7 +152,11 @@ static inline void __not_in_flash_func(handle_menu_write_explorer)(uint16_t addr
     if (addr == CTRL_CMD)
     {
         ctrl_cmd_state = data;
-        if (data == CMD_APPLY_FILTER)
+        if (data == SMS_OPEN || data == SMS_STAGE || data == SMS_CLOSE)
+        {
+            sms_command(data);
+        }
+        else if (data == CMD_APPLY_FILTER)
         {
             filter_query[CTRL_QUERY_SIZE - 1] = '\0';
             apply_filter();
@@ -192,7 +196,7 @@ static inline void __not_in_flash_func(handle_menu_write_explorer)(uint16_t addr
                  if (record_index < full_record_count) {
                     ROMRecord *rec = &records[record_index];
                     uint8_t flags = rec->Mapper & (SOURCE_SD_FLAG | FOLDER_FLAG | MP3_FLAG);
-                    if ((flags & (FOLDER_FLAG | MP3_FLAG)) == 0 && !is_dsk_record(rec)) {
+                    if ((flags & (FOLDER_FLAG | MP3_FLAG)) == 0 && !is_dsk_record(rec) && !sms_board(mapper_code_from_record_byte(rec->Mapper))) {
                         rec->Mapper = (uint8_t)(flags | mapper);
                         ctrl_ack_value = 1;
                     }

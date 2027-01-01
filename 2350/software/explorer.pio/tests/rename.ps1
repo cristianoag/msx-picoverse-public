@@ -125,7 +125,7 @@ if (!$descriptions.Success) { throw "Cannot find MAPPER_DESCRIPTIONS" }
 $code += $descriptions.Value + "`n"
 $code += [regex]::Match($firmware, '(?m)^#define MAPPER_DESCRIPTION_COUNT\b[^\r\n]*').Value + "`n"
 foreach ($name in @("mapper_tag_is_placeholder", "equals_ignore_case", "basename_from_path", "display_name_length",
-    "build_display_name", "sd_pvc_path_from_rom", "rename_clean_name", "build_renamed_path")) {
+    "build_display_name", "has_sms_extension", "sd_pvc_path_from_rom", "rename_clean_name", "build_renamed_path")) {
     $code += (Get-CFunction $firmware $name) + "`n"
 }
 

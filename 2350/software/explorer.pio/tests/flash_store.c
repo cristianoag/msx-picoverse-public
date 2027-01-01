@@ -241,6 +241,11 @@ static void flash_store_op(uint32_t addr, const uint8_t *data, uint32_t len) {
     }
 }
 
+#include "../sms/neos.h"
+static bool sms_open;
+static const uint8_t sms_client[] = {
+#include "../sms/launch.inc"
+};
 #include "flash-store-production.h"
 
 static uint8_t pattern(uint32_t seed, uint32_t i) {

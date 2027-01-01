@@ -18,6 +18,7 @@
 #include "pico/stdlib.h"
 #include "pico/audio_i2s.h"
 #include "hardware/dma.h"
+#include "hardware/irq.h"
 #include "hardware/gpio.h"
 #include "pico/util/buffer.h"
 #include "hardware/structs/scb.h"
@@ -53,6 +54,9 @@ void picoamp_audio_set_volume(uint8_t percent)
 
 void picoamp_audio_adopt(struct audio_buffer_pool *handoff)
 {
+    // A resumed menu preview can be servicing the shared DMA IRQ on core 0.
+    if (handoff)
+        irq_set_enabled(DMA_IRQ_0 + PICO_AUDIO_I2S_DMA_IRQ, false);
     pool = handoff;
 }
 
@@ -95,9 +99,11 @@ bool pva_hal_audio_init(void)
 
     if (pool)
     {
-        audio_i2s_set_enabled(false);
+        // PIO and DMA survive the core reset. Let the existing handler
+        // retire the last transfer, even if its completion is already
+        // pending. Cycling I2S here would also start a second transfer.
         pool->format = &audio_format;
-        audio_i2s_set_enabled(true);
+        irq_set_enabled(DMA_IRQ_0 + PICO_AUDIO_I2S_DMA_IRQ, true);
         return true;
     }
 

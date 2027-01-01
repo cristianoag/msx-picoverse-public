@@ -2,6 +2,8 @@
 
 ## PicoVerse 2040 MultiROM v2.71
 
+- `make romupdate` now refreshes only MultiROM's own `tool/src/romdb.h`, passed to `../tools/gen_romdb.py` with `-o`, no longer the LoadROM copy.
+
 - Build: `tool/Makefile` now supports Linux, following public PR #125 (LoadROM). Windows keeps the bundled `utils/xxd.exe` and `multirom.exe`; elsewhere it uses the system `xxd` and produces `multirom`. Added `XXD`/`EXE` platform variables, a platform-neutral package target, and `clean` removes the platform output file.
 
 - Updated the embedded Nextor 3 ROM from 3.0.0 to the official 128 KB `resources/Nextor-3.0.1.SunriseIDE.MasterOnly.ROM` (SunriseIDE-Nextor-driver release `v0.1.9-blueMSX-v0.1.5-Nextor-3.0.1`). Updated the generated header symbol, `-s3`/`-m3` menu names/help and related manuals; Nextor 2.1.4, combined entries, loaders and UF2 layouts are unchanged. Project version stays v2.71.

@@ -17,6 +17,7 @@ $ErrorActionPreference = "Stop"
 
 $root = Split-Path $PSScriptRoot
 $registry = @(
+    @{ Name = "sms"; Area = "Native SMS"; What = "Z80 NEOS client, mapper, SRAM and diagnostic ROMs." }
     @{ Name = "firmware_units"; Area = "Firmware layout"; What = "Every src/**/*.inc unit starts and ends at file scope and is included exactly once by explorer.c." },
     @{ Name = "mini_printf";    Area = "MSX menu";        What = "Menu ROM printf/sprintf matches the C library for every menu format string." },
     @{ Name = "menu_size";      Area = "MSX menu";        What = "Menu ROM _CODE ends below the Pico page-buffer window (0xB900)."; Requires = @("msx\build\menu.map") },

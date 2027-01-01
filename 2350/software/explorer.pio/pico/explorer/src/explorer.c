@@ -55,6 +55,7 @@
 #include "debug/audio_trace.h"
 #include "picoamp/picoamp.h"
 #include "menu/help_text.h"
+#include "../../../sms/map.h"
 
 // ---------------------------------------------------------------------------
 // Firmware units
@@ -121,6 +122,7 @@
 #include "audio/ym2151.inc"                         // YM2151 (SFG) audio
 #include "audio/makoto.inc"                         // Makoto YM2608 audio
 #include "mappers/bus_handlers.inc"                 // Mapper bus handlers and banked loops
+#include "mappers/sms.inc"
 #include "menu/command_handler.inc"                 // MSX menu command handling
 #include "net/filehunter/menu_window.inc"           // File Hunter menu window reads
 #include "net/esp01/client.inc"                     // ESP-01 network client (DNS and TCP)

@@ -15,6 +15,22 @@ static struct audio_buffer_pool *pool;
 static struct audio_buffer *current;
 static uint8_t master_volume = 100;
 static unsigned allocated, setups, connects, enables, disables, commits;
+#define DMA_IRQ_0 10
+#define PICO_AUDIO_I2S_DMA_IRQ 1
+static unsigned core, completions;
+static bool irq_enabled[2], pending;
+static void irq_set_enabled(unsigned irq, bool enabled)
+{
+    assert(irq == DMA_IRQ_0 + PICO_AUDIO_I2S_DMA_IRQ);
+    assert(enabled == (core == 1));
+    irq_enabled[core] = enabled;
+    if (enabled && pending)
+    {
+        assert(!irq_enabled[0] && pool->format == &audio_format);
+        pending = false;
+        completions++;
+    }
+}
 static struct audio_buffer_pool cold_pool;
 static struct audio_buffer_pool *new_arena_pool(void) { allocated++; return &cold_pool; }
 static void gpio_init(unsigned pin) { (void)pin; }
@@ -42,13 +58,21 @@ static void give_audio_buffer(struct audio_buffer_pool *value, struct audio_buff
 int main(void)
 {
     picoamp_audio_adopt(NULL);
+    core = 1;
     assert(pva_hal_audio_init());
     assert(allocated == 1 && setups == 1 && connects == 1 && enables == 1);
+    assert(!irq_enabled[1]);
     struct audio_buffer_pool warm_pool = {NULL};
+    core = 0;
+    irq_enabled[0] = true;
     picoamp_audio_adopt(&warm_pool);
+    assert(!irq_enabled[0]);
+    pending = true;  // Last preview transfer finishes before PicoAmp starts.
+    core = 1;
     assert(pva_hal_audio_init());
     assert(pool == &warm_pool && pool->format == &audio_format);
-    assert(allocated == 1 && setups == 1 && connects == 1 && enables == 2 && disables == 1);
+    assert(irq_enabled[1] && !pending && completions == 1);
+    assert(allocated == 1 && setups == 1 && connects == 1 && enables == 1 && disables == 0);
     int16_t pcm[] = {30000, -30000, 1000, -1000};
     struct mem_buffer memory = {(uint8_t *)pcm};
     struct audio_buffer buffer = {0, &memory};

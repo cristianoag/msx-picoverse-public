@@ -14,9 +14,11 @@
 #include "menu_input.h"
 #include "screen_rom.h"
 
+// Avoid a stack call for every one-byte mapper mask on the detail screen.
+#define record_mapper_code(m) ((unsigned char)((m) & ~(SOURCE_SD_FLAG | FOLDER_FLAG | MP3_FLAG)))
+
 static void send_detect_mapper(unsigned int index);
 static unsigned char send_set_mapper(unsigned int index, unsigned char mapper);
-static unsigned char send_load_options(unsigned int index, unsigned char *audio_profile, unsigned char *psg_enabled, unsigned char *mapper, unsigned char *sd_partition, unsigned char *audio_volume, unsigned char *vdp_freq);
 static void send_save_options(unsigned int index, unsigned char audio_profile, unsigned char psg_enabled, unsigned char mapper, unsigned char sd_partition, unsigned char audio_volume, unsigned char vdp_freq);
 static unsigned char read_mapper_value(void);
 static void build_cpu_mode_list(void);
@@ -71,7 +73,7 @@ static unsigned char cpu_mode_count = 1;
 static unsigned char cpu_mode_index = 0;
 /* Row/selection indices for the option block, computed once per screen so the
    renderer and the key handler cannot drift apart. */
-static int sel_freq, sel_cpu, sel_part, sel_wifi, sel_megaram, sel_action;
+static signed char sel_freq, sel_cpu, sel_part, sel_wifi, sel_megaram, sel_action;
 /* Live state of the ROM detail screen. Held here rather than passed on every
    render call because render_rom_options_block() is invoked from a dozen key
    handlers and the argument marshalling alone cost hundreds of ROM bytes. */
@@ -97,7 +99,9 @@ static unsigned char rom_allow_wifi;
 /* .DSK entries reuse the WiFi on/off row for their "1MB Mapper" memory choice
    (no DSK entry offers WiFi); cur_wifi_enabled then means "use the mapper". */
 static unsigned char cur_is_dsk;
-static int cur_selection;
+static unsigned char cur_is_sms;
+static unsigned char sd_partition;
+static signed char cur_selection;
 
 static void write_index_query(unsigned int index) {
     POKE_U16(CTRL_QUERY_BASE, index);
@@ -206,7 +210,7 @@ static unsigned char send_set_mapper(unsigned int index, unsigned char mapper) {
     return run_ctrl_cmd(CMD_SET_MAPPER);
 }
 
-static unsigned char send_load_options(unsigned int index, unsigned char *audio_profile, unsigned char *psg_enabled, unsigned char *mapper, unsigned char *sd_partition, unsigned char *audio_volume, unsigned char *vdp_freq) {
+static void send_load_options(unsigned int index) {
     write_index_query(index);
     clear_query_tail(2);
     sd_partition_count = 0;
@@ -214,25 +218,24 @@ static unsigned char send_load_options(unsigned int index, unsigned char *audio_
     unsigned char options_ack = run_ctrl_cmd(CMD_LOAD_OPTIONS);
     cur_mapper_source = Peek(CTRL_MAPPER_SRC) & 3;
     current_wavegame_rom = Peek(CTRL_WAVEGAME_ROM) ? 1 : 0;
-    if (!options_ack) {
-        return 0;
+    if (!options_ack) return;
+    cur_audio_profile = Peek(CTRL_AUDIO);
+    cur_psg_enabled = Peek(CTRL_PSG_EMULATION) ? 1 : 0;
+    unsigned char saved = Peek(CTRL_MAPPER);
+    if (saved && !record_is_system_rom(cur_record)) {
+        if (saved != record_mapper_code(cur_record->Mapper)) cur_mapper_overridden = 1;
+        cur_record->Mapper = (cur_record->Mapper & (SOURCE_SD_FLAG | FOLDER_FLAG)) | saved;
     }
-    *audio_profile = Peek(CTRL_AUDIO);
-    *psg_enabled = Peek(CTRL_PSG_EMULATION) ? 1 : 0;
-    *mapper = Peek(CTRL_MAPPER);
-    *sd_partition = Peek(CTRL_SD_PARTITION);
-    *audio_volume = Peek(CTRL_AUDIO_VOLUME);
-    *vdp_freq = Peek(CTRL_VDP_FREQ);
-    if (*vdp_freq > VDP_FREQ_50HZ) {
-        *vdp_freq = VDP_FREQ_DEFAULT;
-    }
+    sd_partition = Peek(CTRL_SD_PARTITION);
+    rom_audio_volume = Peek(CTRL_AUDIO_VOLUME);
+    rom_vdp_freq = Peek(CTRL_VDP_FREQ);
+    if (rom_vdp_freq > VDP_FREQ_50HZ) rom_vdp_freq = VDP_FREQ_DEFAULT;
     cur_wifi_enabled = Peek(CTRL_WIFI_SUPPORT) ? 1 : 0;
     cur_megaram_enabled = Peek(CTRL_MEGARAM) ? 1 : 0;
     rom_cpu_mode = Peek(CTRL_CPU_MODE);
     select_cpu_mode(rom_cpu_mode);
     sd_partition_count = Peek(CTRL_SD_PARTITION_INFO_BASE);
     sd_partition_mask = Peek(CTRL_SD_PARTITION_INFO_BASE + 1);
-    return 1;
 }
 
 static void send_save_options(unsigned int index, unsigned char audio_profile, unsigned char psg_enabled, unsigned char mapper, unsigned char sd_partition, unsigned char audio_volume, unsigned char vdp_freq) {
@@ -323,7 +326,7 @@ static unsigned char next_sd_partition(unsigned char partition, signed char dir)
 }
 
 static void compute_option_selections(unsigned char allow_wifi_support) {
-    int n = 4;
+    signed char n = 4;
     sel_freq = rom_allow_freq ? n++ : -1;
     sel_cpu = rom_allow_cpu ? n++ : -1;
     sel_part = rom_allow_sd_partition ? n++ : -1;
@@ -385,9 +388,7 @@ void show_rom_screen(unsigned int index) {
         loadGame((int)index, 1);
         return;
     }
-    unsigned char saved_mapper = 0;
-    unsigned char sd_partition = 0;
-    unsigned char options_loaded = 0;
+    sd_partition = 0;
     unsigned char allow_mapper_override = !record_is_system_rom(record);
     unsigned char allow_sd_partition = record_is_sunrise_sd_system_rom(record);
     unsigned char allow_psg = !record_disables_psg(record);
@@ -407,15 +408,17 @@ void show_rom_screen(unsigned int index) {
     cur_wifi_enabled = 0;
     cur_megaram_enabled = 0;
     cur_is_dsk = record_mapper_code(record->Mapper) == 23;
+    cur_is_sms = record_mapper_code(record->Mapper) >= SMS_SEGA;
     rom_allow_wifi = record_is_wifi_capable_system_rom(record) || cur_is_dsk;
 
     build_cpu_mode_list();
     rom_allow_sd_partition = allow_sd_partition;
-    rom_allow_freq = allow_freq;
+    rom_allow_freq = allow_freq && !cur_is_sms;
     /* The CPU speed patch is injected into the launched entry's cartridge INIT,
        so it applies to every ROM, DSK and SYSTEM entry, on every machine. */
-    rom_allow_cpu = 1;
+    rom_allow_cpu = !cur_is_sms;
     compute_option_selections(rom_allow_wifi);
+    if (cur_is_sms) sel_action = 3;
     cur_selection = sel_action;
 
     rom_audio_volume = AUDIO_VOLUME_DEFAULT;
@@ -445,20 +448,8 @@ void show_rom_screen(unsigned int index) {
         }
     }
 
-    if (!cur_waiting_mapper) {
-        options_loaded = send_load_options(index, &cur_audio_profile, &cur_psg_enabled, &saved_mapper, &sd_partition, &rom_audio_volume, &rom_vdp_freq);
-        if (options_loaded && saved_mapper != 0 && allow_mapper_override) {
-                /* CTRL_MAPPER echoes back whatever mapper the firmware
-                   resolved, which equals the detected one when no override was
-                   ever saved. Only a value that differs from what the record
-                   already carries is a real user choice. */
-                if (saved_mapper != record_mapper_code(record->Mapper)) {
-                    cur_mapper_overridden = 1;
-                }
-                record->Mapper = (record->Mapper & (SOURCE_SD_FLAG | FOLDER_FLAG)) | saved_mapper;
-        }
-    }
-    cur_audio_profile = sanitize_audio_profile(record, cur_audio_profile);
+    if (!cur_waiting_mapper) send_load_options(index);
+    if (!cur_is_sms) cur_audio_profile = sanitize_audio_profile(record, cur_audio_profile);
     if (!allow_psg) {
         cur_psg_enabled = 0;
     }
@@ -481,7 +472,7 @@ void show_rom_screen(unsigned int index) {
             }
             if (key == 13 || key == 32) {
                 if (!cur_waiting_mapper && cur_selection == sel_action) {
-                    cur_audio_profile = sanitize_audio_profile(record, cur_audio_profile);
+                    if (!cur_is_sms) cur_audio_profile = sanitize_audio_profile(record, cur_audio_profile);
                     Poke(CTRL_AUDIO, cur_audio_profile);
                     Poke(CTRL_PSG_EMULATION, cur_psg_enabled);
                     Poke(CTRL_WIFI_SUPPORT, rom_allow_wifi ? cur_wifi_enabled : 0);
@@ -494,7 +485,7 @@ void show_rom_screen(unsigned int index) {
             }
             if (key == 30 || key == 31) {
                 int delta = (key == 30) ? -1 : 1;
-                int next = cur_selection + delta;
+                signed char next = cur_selection + delta;
                 if (next < 0) {
                     next = 0;
                 } else if (next > sel_action) {
@@ -506,29 +497,19 @@ void show_rom_screen(unsigned int index) {
                 }
             }
             if ((key == 28 || key == 29) && cur_selection == 0 && !cur_waiting_mapper && allow_mapper_override) {
+                if (cur_is_sms) {
+                    record->Mapper ^= SMS_SEGA ^ SMS_CODEMASTERS;
+                    render_rom_options_block();
+                    continue;
+                }
                 static const unsigned char mapper_cycle[] = {1,2,3,4,5,6,7,8,9,12,13,14,22};
-                const unsigned int mapper_count = (unsigned int)(sizeof(mapper_cycle) / sizeof(mapper_cycle[0]));
-                unsigned char mapper_code = record_mapper_code(record->Mapper);
-                int dir = (key == 28) ? 1 : -1;
-                int found = -1;
-                for (unsigned int i = 0; i < mapper_count; i++) {
-                    if (mapper_cycle[i] == mapper_code) {
-                        found = (int)i;
-                        break;
-                    }
-                }
-                int next_index = 0;
-                if (found < 0) {
-                    next_index = (dir > 0) ? 0 : (int)(mapper_count - 1);
-                } else {
-                    next_index = found + dir;
-                    if (next_index < 0) {
-                        next_index = (int)(mapper_count - 1);
-                    } else if ((unsigned int)next_index >= mapper_count) {
-                        next_index = 0;
-                    }
-                }
-                unsigned char next_mapper = mapper_cycle[next_index];
+                const unsigned char count = sizeof(mapper_cycle);
+                unsigned char code = record_mapper_code(record->Mapper);
+                unsigned char i = 0;
+                while (i < count && mapper_cycle[i] != code) ++i;
+                if (key == 28) i = i >= count-1 ? 0 : i+1;
+                else i = i ? i-1 : count-1;
+                unsigned char next_mapper = mapper_cycle[i];
                 if (send_set_mapper(index, next_mapper)) {
                     record->Mapper = (record->Mapper & (SOURCE_SD_FLAG | FOLDER_FLAG)) | next_mapper;
                     cur_mapper_overridden = 1;
@@ -540,7 +521,8 @@ void show_rom_screen(unsigned int index) {
             }
             if ((key == 28 || key == 29) && cur_selection == 1) {
                 int dir = (key == 28) ? 1 : -1;
-                cur_audio_profile = next_audio_profile(record, cur_audio_profile, dir);
+                cur_audio_profile = cur_is_sms ? (cur_audio_profile ? 0 : AUDIO_PROFILE_MSX_MUSIC) :
+                    next_audio_profile(record, cur_audio_profile, dir);
                 render_rom_options_block();
             }
             if ((key == 28 || key == 29) && cur_selection == volume_selection) {
@@ -551,7 +533,7 @@ void show_rom_screen(unsigned int index) {
                 }
                 render_rom_options_block();
             }
-            if ((key == 28 || key == 29) && cur_selection == psg_selection && allow_psg && !(cur_wifi_enabled && !cur_is_dsk)) {
+            if ((key == 28 || key == 29) && !cur_is_sms && cur_selection == psg_selection && allow_psg && !(cur_wifi_enabled && !cur_is_dsk)) {
                 cur_psg_enabled = cur_psg_enabled ? 0 : 1;
                 render_rom_options_block();
             }
@@ -604,17 +586,7 @@ void show_rom_screen(unsigned int index) {
             } else {
                 cur_audio_profile = sanitize_audio_profile(record, cur_audio_profile);
             }
-            if (!options_loaded) {
-                options_loaded = send_load_options(index, &cur_audio_profile, &cur_psg_enabled, &saved_mapper, &sd_partition, &rom_audio_volume, &rom_vdp_freq);
-                if (options_loaded && saved_mapper != 0 && allow_mapper_override) {
-                    /* Same as above: only a saved mapper that differs from the
-                       one just detected counts as a user override. */
-                    if (saved_mapper != record_mapper_code(record->Mapper)) {
-                        cur_mapper_overridden = 1;
-                    }
-                    record->Mapper = (record->Mapper & (SOURCE_SD_FLAG | FOLDER_FLAG)) | saved_mapper;
-                }
-            }
+            send_load_options(index);
             cur_audio_profile = sanitize_audio_profile(record, cur_audio_profile);
             cur_waiting_mapper = 0;
             render_rom_options_block();
@@ -629,26 +601,9 @@ void show_rom_screen(unsigned int index) {
 
 static void render_rom_prefixed_line(unsigned char row, const char *prefix, const char *text, int selected) {
     char line[80];
-    size_t prefix_len = strlen(prefix);
-    size_t out_len = 0;
-    if (prefix_len >= sizeof(line)) {
-        prefix_len = sizeof(line) - 1;
-    }
-    memcpy(line, prefix, prefix_len);
-    out_len = prefix_len;
-    line[out_len] = '\0';
-
-    if (text && out_len < (sizeof(line) - 1)) {
-        size_t remaining = sizeof(line) - 1 - out_len;
-        size_t text_len = strlen(text);
-        if (text_len > remaining) {
-            text_len = remaining;
-        }
-        memcpy(line + out_len, text, text_len);
-        out_len += text_len;
-        line[out_len] = '\0';
-    }
-
+    // Fixed 12-character labels and at most 47 characters of value.
+    strcpy(line, prefix);
+    strcat(line, text);
     menu_ui_render_selectable_line(row, line, selected);
 }
 
@@ -719,6 +674,14 @@ static void render_rom_options_block(void) {
     int psg_selection = 3;
     unsigned char row = 11;
 
+    if (cur_is_sms) {
+        render_rom_mapper_line(record_mapper_code(cur_record->Mapper) == SMS_SEGA ? "Sega" : "Codemasters", cur_selection == 0);
+        render_rom_audio_line(cur_audio_profile ? "SN76489 + YM2413" : "SN76489", cur_selection == 1);
+        render_rom_volume_line(rom_audio_volume, cur_selection == 2);
+        render_rom_action_line(10, cur_selection == sel_action);
+        render_rom_footer_line();
+        return;
+    }
     build_mapper_text(cur_record, cur_waiting_mapper, mapper_text);
     build_audio_text(cur_record, cur_audio_profile, audio_text, sizeof(audio_text));
     render_rom_mapper_line(mapper_text, cur_selection == 0);

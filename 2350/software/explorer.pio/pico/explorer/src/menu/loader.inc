@@ -9,6 +9,9 @@ static uint8_t __no_inline_not_in_flash_func(menu_read_byte)(uint16_t addr, bool
     *in_window = addr >= 0x4000u && addr <= 0xBFFFu;
     if (!*in_window) return data;
 
+    if (sms_open && (unsigned)(addr - SMS_WINDOW) < sizeof(sms_client))
+        return sms_client[addr - SMS_WINDOW];
+
     if (addr >= CTRL_BASE_ADDR && addr <= CTRL_BASE_ADDR + 0x0Fu)
     {
         if (fh_menu_window_active)
@@ -164,6 +167,12 @@ int __no_inline_not_in_flash_func(loadrom_msx_menu)(uint32_t offset)
         uint16_t addr = (uint16_t)pio_sm_get_blocking(msx_bus.pio, msx_bus.sm_read);
 
         pio_drain_writes(handle_menu_write_explorer, &menu_ctx);
+
+        // The pending opcode read holds /WAIT through staging, outside the write handler.
+        if (sms_pending) sms_stage();
+        if (sms_staged && addr == SMS_WINDOW + sizeof(sms_client) - 1)
+            sms_armed = true;
+        if (sms_armed && addr == 0) sms_run();
 
         bool in_window = false;
 

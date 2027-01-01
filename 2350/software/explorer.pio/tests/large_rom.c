@@ -14,6 +14,7 @@ static int mkdir_host(const char *path) { return _mkdir(path); }
 #include <sys/stat.h>
 static int mkdir_host(const char *path) { return mkdir(path, 0755); }
 #endif
+#include "../sms/neos.h"
 #define __noinline
 #include "large-rom-types.h"
 #include "mapper_detect.h"
@@ -1419,6 +1420,8 @@ static void reference_row(const ROMRecord *record, const char *name, char *out, 
         source = "SD";
     } else if (record_mapper_code(record->Mapper) == 23) {
         type_label = " DSK";
+    } else if (record_mapper_code(record->Mapper) >= SMS_SEGA) {
+        type_label = " SMS";
     }
     if (!record_is_folder(record)) {
         if (size_kb <= 1024u) {
@@ -1450,7 +1453,7 @@ static void test_list_rows(void) {
     const unsigned long sizes[] = {0, 1, 1023, 1024, 1025, 4096, 524288, 1048575, 1048576, 1048576 + 1023, 1048576 + 1024,
                                    1048576 + 1025, 2097152, 3145728 + 1, 33554432UL, 67108864UL + 5000, 4294967295UL};
     const unsigned char mappers[] = {SOURCE_SD_FLAG | 4, 7, FOLDER_FLAG | SOURCE_SD_FLAG, MP3_FLAG | SOURCE_SD_FLAG,
-                                     MP3_FLAG | SOURCE_SD_FLAG | AUDIO_TYPE_WAV, SOURCE_SD_FLAG | 23, 23};
+                                     MP3_FLAG | SOURCE_SD_FLAG | AUDIO_TYPE_WAV, SOURCE_SD_FLAG | 23, 23, SMS_SEGA, SOURCE_SD_FLAG | SMS_CODEMASTERS};
     const char *const names[] = {"", "A", "Game", "123456789012345678901", "1234567890123456789012",
                                  "1234567890123456789012345678901234567890123456789012345678901",
                                  "12345678901234567890123456789012345678901234567890123456789012",

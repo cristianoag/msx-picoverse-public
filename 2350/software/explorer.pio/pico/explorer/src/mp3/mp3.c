@@ -7,6 +7,7 @@
 #include "pico/audio_i2s.h"
 #include "hardware/gpio.h"
 #include "hardware/dma.h"
+#include "hardware/irq.h"
 #include "hardware/pio.h"
 #include "ff.h"
 #include "mp3dec.h"
@@ -1998,11 +1999,15 @@ void mp3_core1_loop(void) {
 
     if (!core1_keep_i2s_on_exit) {
         mp3_deinit();
+    } else if (i2s_ready) {
+        // Core 0 may reset us as soon as we publish core1_stopped. Never
+        // let that reset interrupt the DMA handler inside a pool spinlock.
+        irq_set_enabled(DMA_IRQ_0 + PICO_AUDIO_I2S_DMA_IRQ, false);
     }
     core1_keep_i2s_on_exit = false;
     core1_running = false;
-    core1_stopped = true;
     __mem_fence_release();
+    core1_stopped = true;
 }
 
 void mp3_set_bg_callback(mp3_bg_callback_t cb) {

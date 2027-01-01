@@ -31,6 +31,11 @@ static struct audio_buffer out_ab = { &out_mb, 0 };
 const audio_format_t *audio_i2s_setup(const audio_format_t *f, const struct audio_i2s_config *c) { (void)c; return f; }
 bool audio_i2s_connect(struct audio_buffer_pool *p) { (void)p; return true; }
 void audio_i2s_set_enabled(bool e) { (void)e; }
+static bool masked_before_stop;
+void irq_set_enabled(unsigned irq, bool enabled) {
+    masked_before_stop = irq == DMA_IRQ_0 + PICO_AUDIO_I2S_DMA_IRQ &&
+                         !enabled && !mp3_core1_has_stopped();
+}
 struct audio_buffer_pool *audio_new_producer_pool(struct audio_buffer_format *f, int n, int s) {
     (void)f; (void)n; (void)s; return (struct audio_buffer_pool *)1;
 }
@@ -239,6 +244,11 @@ int main(int argc, char **argv) {
     mp3_wavegame_fx_play_index(dir, 9, false);
     core_step();
     CHECK(!fx.playing && mp3_wavegame_status == 0 && !mp3_wavegame_stream_busy(1), "missing effect must be ignored");
+
+    mp3_request_shutdown();
+    mp3_core1_loop();
+    CHECK(masked_before_stop && mp3_core1_has_stopped() && mp3_take_i2s_audio_pool(),
+          "shutdown must mask DMA before publishing the live pool");
 
     if (failures == 0) printf("PASS: WaveGame effects stream mixing, status flags, loop/fade/pause/continue and per-command arguments\n");
     return failures ? 1 : 0;

@@ -1,6 +1,7 @@
 // Production SD backend and extracted menu/options functions, with sparse card
 // sectors and FatFs mocks. Each audio yield ends one Core 1 service iteration.
 #include <assert.h>
+#include "../sms/map.h"
 #include <setjmp.h>
 #include <stdbool.h>
 #include <stdint.h>

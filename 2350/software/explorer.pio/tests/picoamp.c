@@ -5,6 +5,7 @@
 #include "ff.h"
 #include "mp3dec.h"
 #include "picoamp/picoamp_bus.h"
+#include "picoamp/picoamp_palette.h"
 #include "picoamp/mp3_alloc_dispatch.h"
 #include "picoamp/pvaudio/pva_internal.h"
 #include "audio/chips/emu2413.h"
@@ -117,6 +118,15 @@ int main(int argc, char **argv)
     FILE *file = fopen(argv[1], "rb");
     assert(file && fread(rom, 1, sizeof(rom), file) == sizeof(rom));
     assert(fgetc(file) == EOF && fclose(file) == 0);
+    uint8_t launch[16384];
+    memcpy(launch, rom, sizeof launch);
+    launch[0x1f36] ^= 1;
+    assert(!picoamp_guard_palette(launch));
+    launch[0x1f36] ^= 1;
+    assert(memcmp(launch, rom, sizeof launch) == 0);
+    assert(picoamp_guard_palette(launch));
+    assert(launch[0x17] == 0xfa && launch[0x18] == 0x3b);
+    assert(!picoamp_guard_palette(launch));
     bus.rom = rom;
 
     // Exercise the same decoder allocator used by menu/WAVEGAME, repeatedly.

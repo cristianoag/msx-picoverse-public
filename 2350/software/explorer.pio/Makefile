@@ -8,7 +8,7 @@
 ######################################################################
 
 # Shared version (can be overridden on the command line)
-VERSION ?= v2.70
+VERSION ?= v2.71
 
 # Sub-project locations
 MSX_DIR       := msx
@@ -46,7 +46,7 @@ endif
 TEST_DIR    := tests
 REPORT_DIR  := $(TEST_DIR)/report
 
-.PHONY: all msx pico wifi-config tool openmsx romupdate test clean
+.PHONY: all msx pico wifi-config tool openmsx romupdate smsjoydb test clean
 
 # The ROM database is refreshed first (a failed download only warns and the
 # committed romdb.h files are used), then the stages are built in order.
@@ -54,10 +54,14 @@ all:
 	-"$(MAKE)" romupdate
 	"$(MAKE)" tool openmsx
 
+# Compile reviewed joystick metadata offline.
+smsjoydb:
+	$(PYTHON) -B sms/gen_smsjoydb.py
+
 # Refresh the ROM mapper SHA1 database (pico/explorer/src/romdb/romdb.h, tool/src/romdb.h)
 # and the openMSX add-on table derived from the firmware header (romdb.txt)
 romupdate:
-	$(PYTHON) $(ROMDB_GEN)
+	$(PYTHON) $(ROMDB_GEN) -o $(PICO_DIR)/src/romdb/romdb.h -o $(TOOL_DIR)/src/romdb.h
 	"$(MAKE)" -C $(OPENMSX_DIR) VERSION=$(VERSION) PYTHON=$(PYTHON)
 
 msx:

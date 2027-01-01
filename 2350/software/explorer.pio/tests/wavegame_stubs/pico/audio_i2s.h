@@ -5,6 +5,7 @@
 #include <stdint.h>
 
 #define AUDIO_BUFFER_FORMAT_PCM_S16 1
+#define PICO_AUDIO_I2S_DMA_IRQ 1
 
 typedef struct audio_format {
     uint32_t sample_freq;

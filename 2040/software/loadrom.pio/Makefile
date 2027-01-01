@@ -65,7 +65,7 @@ all:
 
 # Refresh the ROM mapper SHA1 database (tool/src/romdb.h)
 romupdate:
-	$(PYTHON) $(ROMDB_GEN)
+	$(PYTHON) $(ROMDB_GEN) -o $(TOOL_DIR)/src/romdb.h
 
 firmware:
 	@$(CMAKE) $(CMAKE_GENERATOR_FLAG) $(CMAKE_MAKE_PROGRAM_FLAG) $(PYTHON3_EXECUTABLE_FLAG) -S "$(PICO_DIR)" -B "$(PICO_BUILD)" -DCMAKE_BUILD_TYPE=$(CMAKE_BUILD_TYPE)

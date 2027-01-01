@@ -1,5 +1,20 @@
 # Change Log
 
+## PicoVerse 2350 Explorer v2.71
+
+- Fixed the SMS joystick profiles for Dick Tracy (UE) and Double Dragon (W), which left the main controller read on SMS port `DC`. Dick Tracy now also redirects `131D`, `3BAA`, `6563` and `67E3`, so directions work. Double Dragon now also redirects `6B9`, so button 1 starts from the title screen. Both responded to simulated joystick input in a Z80 model with no `DC` reads left in the run. 
+- Fixed the SMS joystick profile for Captain Silver (JE) by also redirecting its second controller read at `95A`. No `DC` reads remained in a Z80 model run with simulated button presses.
+- Completed the SMS joystick profiles for five Brazilian releases by redirecting their unpatched player-one reads: Battlemaniacs, Ecco The Tides of Time, The Terminator, Turma da Monica em O Resgate and Where in the World is Carmen Sandiego. Monica's new `mask` profile also narrows its `AND FF` any-input test to `AND 3F`, so MSX AY bits 6 and 7 cannot register as a held button. Terminator's developer debug link and Battlemaniacs' player-two direction reads stay unchanged. 
+- Added an SMS joystick profile for X-Men Mojo World (BR). The automatic analysis covers only the first 32 KB and missed the gameplay controller read at `3C4D9`. In a Z80 model, holding right had no effect before the fix and changed the game state after it. Hardware confirmation is pending.
+- Raised SMS YM2413 gain by 5x in FM-only and mixed modes and added soft limiting for loud peaks. The full-volume host test measured FM within 0.7 dB of the SN76489. PSG-only output is unchanged. 
+- `make romupdate` now refreshes only Explorer's own ROM database (`pico/explorer/src/romdb/romdb.h`, `tool/src/romdb.h` and the openMSX `romdb.txt`), no longer the LoadROM and MultiROM copies. The shared `../tools/gen_romdb.py` writes only the headers passed with `-o`.
+- Added a title-screen workaround for Altered Beast (UE). Explorer disables the title ripple and skips its scanline wait in the launch copy. Both fire buttons reached gameplay in a Z80 test with frame interrupts alone. 
+- Fixed the dark Help, News and Stocks pages in PicoAmp 1.17, confirmed on TRHMSX FPGA hardware ([PicoAmp issue #22](https://github.com/Jzzy-dev/msx-picoplay-picoamp/issues/22)). Explorer patches the launch copy so the cover interrupt leaves the palette alone when the split is off. The original ROM stays unchanged. With a simulated line flag and empty cover data, the Z80 test observed 32 zero palette bytes before the fix and no palette writes afterward.
+- Updated the audio handoff to PicoAmp 1.17 after an Explorer MP3 preview. Explorer masks the audio DMA interrupt before Core 1 stops. PicoAmp resumes the existing I²S transfer on Core 1 so a pending completion is handled once. Host updated to cover shutdown and adoption with a pending interrupt. 
+- Added the offline SHA-1 joystick database for 465 SMS revisions, with Z80 analysis for unknown images. The folder and startup trace tests emit separate CSV reports. The local collection produced 528 database matches, 10 heuristic matches and two rejected images. Physical gameplay is unverified.
+- Added experimental native .sms selection from microSD and flash, an MSX-side NEOS v2 launcher, Sega and manual Codemasters banking, volatile cartridge RAM, write-only SN76489 playback and opt-in YM2413 writes.
+
+
 ## PicoVerse 2350 Explorer v2.70
 
 - **Fixed the transition after the OutRun WaveGame splash.** The 264 KB ASCII8 release copies its startup code from bank 32 to `0xCDB0` but jumps to `0xCC70`, executing 320 bytes of leftover RAM first. Explorer redirects the jump to `0xCDB0` in the staged microSD image only when the WaveGame ROM's SHA-1 matches. The file on the card stays unchanged. To include this release in the host tests, run `tests/wavegame.ps1 -OutrunRom <path>`.

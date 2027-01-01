@@ -90,6 +90,7 @@ int main(void) {
     expect_path(deep, "A Much Longer Name", NULL);
 
     expect_pvc("/GAMES/Game.ROM", false, "/GAMES/Game.PVC");
+    expect_pvc("/GAMES/Game.SmS", false, "/GAMES/Game.SmS.PVC");
     expect_pvc("/Knight Mare.PLA-32.ROM", false, "/Knight Mare.PLA-32.PVC");
     expect_pvc("/Disks/Game.DSK", true, "/Disks/Game.DSK.PVC");
     expect_pvc("/A.B/Game", false, "/A.B/Game.PVC");

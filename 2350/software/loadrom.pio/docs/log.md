@@ -2,6 +2,8 @@
 
 ## PicoVerse 2350 LoadROM v2.83
 
+- `make romupdate` now refreshes only LoadROM's own `tool/src/romdb.h`, passed to `../tools/gen_romdb.py` with `-o`, no longer the Explorer and MultiROM copies.
+
 - Added the `--opl4-volume <percent>` tool option (with `-4`/`--opl4`, accepts 10-200, default 100) for MSX models where the dedicated OPL4 output is too loud or distorted (reported on an MSX2 with a Yamaha 8245 over both the audio jack and SOUND IN, with PA3 and Bombaman). The percentage is stored in byte 5 of the 16-byte `PVO4` config header (0 = default, so existing images and the default build are unchanged) and is rejected without `-4` or outside the range.
 - OPL4 firmware: new `OPL4_SetVolume()` in `emu278b.cpp` scales the 3x output gain (`OPL4_OUTPUT_GAIN_NUM`) at boot from the header, before the soft-knee limiter; `opl4_main.c` reads it in `opl4_load_config()`. Both the 44.1 kHz and 22.05 kHz payloads were rebuilt and re-embedded.
 - Documented the option in the LoadROM tool manual and OPL4 implementation guide. The tool prints the selected volume. Verified the header byte in generated UF2s (50 -> 50, default -> 0) and the option's argument checks; not tested on hardware.

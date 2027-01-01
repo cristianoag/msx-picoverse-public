@@ -195,6 +195,10 @@ static void build_page_buffer(uint8_t page_index) {
         uint16_t record_index = filtered_indices[filtered_index];
         char name_buf[ROM_NAME_MAX + 1];
         size_t name_len = trim_name_copy(name_buf, records[record_index].Name);
+        // Strip the suffix only in the menu payload. Keep the complete key for
+        // flash matching, last selection and .PVC files.
+        if (sms_board(mapper_code_from_record_byte(records[record_index].Mapper)))
+            name_len = sms_title_length(name_buf);
         if (max_name_bytes != 0u && name_len + 1u > max_name_bytes) {
             name_len = max_name_bytes - 1u;
             name_buf[name_len] = '\0';

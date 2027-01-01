@@ -112,7 +112,8 @@ static void process_load_options_request(void) {
     if (ctrl_wavegame_rom) {
         ctrl_audio_selection = AUDIO_PROFILE_NONE;
     }
-    if (br >= PVC_OPTIONS_MAPPER_SIZE && data[6] != 0 && !is_system_mapper(data[6]) && data[6] <= MAPPER_DESCRIPTION_COUNT && !is_dsk_record(rec) &&
+    if (br >= PVC_OPTIONS_MAPPER_SIZE && data[6] != 0 && !is_system_mapper(data[6]) && (sms_board(mapper_code_from_record_byte(rec->Mapper)) ? sms_board(data[6]) :
+         data[6] <= MAPPER_DESCRIPTION_COUNT) && !is_dsk_record(rec) &&
         mapper_code_from_record_byte(rec->Mapper) != MAPPER_PICOAMP) {
         uint8_t flags = rec->Mapper & (SOURCE_SD_FLAG | FOLDER_FLAG | MP3_FLAG);
         if ((flags & (FOLDER_FLAG | MP3_FLAG)) == 0) {

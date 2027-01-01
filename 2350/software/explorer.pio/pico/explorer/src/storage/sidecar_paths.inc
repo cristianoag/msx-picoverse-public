@@ -14,7 +14,7 @@ static bool sd_pvc_path_from_rom(const char *rom_path, bool is_dsk, char *out, s
     memmove(out, rom_path, len + 1);
     char *slash = strrchr(out, '/');
     char *dot = strrchr(out, '.');
-    if (!dot || (slash && dot < slash) || is_dsk) {
+    if (!dot || (slash && dot < slash) || is_dsk || has_sms_extension(out)) {
         dot = out + len;
     }
     if ((size_t)(dot - out) + 5u > out_size) {

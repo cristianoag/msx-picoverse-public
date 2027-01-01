@@ -15,6 +15,7 @@
 #include "audio/chips/emu2413.h"
 #include "picoamp.h"
 #include "picoamp_bus.h"
+#include "picoamp_palette.h"
 #include "pvaudio/pva_internal.h"
 
 #define ESP_RX_SIZE PICOAMP_ESP_RX_SIZE
@@ -139,6 +140,7 @@ bool picoamp_prepare(const uint8_t *rom, size_t rom_size,
         return false;
     }
     memcpy(workspace, rom, PICOAMP_ROM_SIZE);
+    picoamp_guard_palette(workspace);
     cartridge.rom = workspace;
     cartridge.subslot = 0;
     cartridge.bank = 0;

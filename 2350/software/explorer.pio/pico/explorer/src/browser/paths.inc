@@ -166,12 +166,25 @@ static size_t display_name_length(const char *filename) {
 }
 
 static void build_display_name(const char *filename, char *out, size_t out_size) {
+    const char *suffix = strrchr(filename, '.');
+    if (suffix && equals_ignore_case(suffix, ".sms") && out_size >= 5) {
+        size_t n = (size_t)(suffix - filename);
+        if (n > out_size-5) n = out_size-5;
+        memcpy(out, filename, n);
+        memcpy(out+n, ".sms", 5);
+        return;
+    }
     size_t len = display_name_length(filename);
     if (len >= out_size) {
         len = out_size - 1;
     }
     memcpy(out, filename, len);
     out[len] = '\0';
+}
+
+static bool has_sms_extension(const char *filename) {
+    const char *dot = strrchr(filename, '.');
+    return dot && equals_ignore_case(dot, ".sms");
 }
 
 static bool has_rom_extension(const char *filename) {

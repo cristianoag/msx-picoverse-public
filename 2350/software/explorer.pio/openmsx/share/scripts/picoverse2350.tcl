@@ -49,7 +49,7 @@
 
 namespace eval picoverse2350 {
 
-variable version "v2.70"
+variable version "v2.71"
 
 # Flash layout, must match pico/explorer/src/core/explorer.h and tool/src/explorer.c.
 # Offsets are relative to the menu ROM (the firmware's flash_rom pointer).

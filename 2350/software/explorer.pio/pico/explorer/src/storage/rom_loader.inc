@@ -5,7 +5,7 @@
 
 // dest_offset leaves room at the start of the PSRAM region (the .DSK path puts
 // its generated disk-emulation header sectors there).
-static bool load_rom_from_sd(uint16_t record_index, uint32_t size, uint32_t dest_offset) {
+static bool load_sd_image(uint16_t record_index, uint32_t size, uint32_t dest_offset, bool pio_wait) {
     if (!sd_mount_card()) {
         printf("SDLOAD: mount failed\n");
         return false;
@@ -41,9 +41,15 @@ static bool load_rom_from_sd(uint16_t record_index, uint32_t size, uint32_t dest
         return false;
     }
 
-    gpio_init(PIN_WAIT);
-    gpio_set_dir(PIN_WAIT, GPIO_OUT);
-    gpio_put(PIN_WAIT, 0);
+    if (pio_wait && f_size(&fil) != size) {
+        f_close(&fil);
+        return false;
+    }
+    if (!pio_wait) {
+        gpio_init(PIN_WAIT);
+        gpio_set_dir(PIN_WAIT, GPIO_OUT);
+        gpio_put(PIN_WAIT, 0);
+    }
 
     uint8_t *dst = sd_rom_region.ptr + dest_offset;
     memset(dst, 0, size);
@@ -62,7 +68,7 @@ static bool load_rom_from_sd(uint16_t record_index, uint32_t size, uint32_t dest
     }
 
     f_close(&fil);
-    gpio_set_dir(PIN_WAIT, GPIO_IN);
+    if (!pio_wait) gpio_set_dir(PIN_WAIT, GPIO_IN);
 
     if (total != size) {
         printf("SDLOAD: short read total=%u target=%lu\n", (unsigned)total, (unsigned long)size);
@@ -76,6 +82,10 @@ static bool load_rom_from_sd(uint16_t record_index, uint32_t size, uint32_t dest
 // write each MSX write through in place. FatFs fast seek resolves the cluster
 // chain once here, while Core 0 still owns FatFs. Returns the extent count; 0
 // means the image runs read-only (read-only file, too fragmented, or error).
+static bool load_rom_from_sd(uint16_t index, uint32_t size, uint32_t offset) {
+    return load_sd_image(index, size, offset, false);
+}
+
 static uint8_t dsk_build_write_map(uint16_t record_index, uint32_t size, sunrise_dsk_extent_t *extents) {
 #if FF_MAX_SS != 512
     (void)record_index; (void)size; (void)extents;

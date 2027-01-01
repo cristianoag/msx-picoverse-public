@@ -42,6 +42,7 @@
    code from 16 up, including ASC16X-FR. */
 #define MAPPER_ASCII16X_FR 22
 #define MAPPER_PICOAMP 24
+#include "../../sms/neos.h"
 #define AUDIO_TYPE_MASK 0x0F
 #define AUDIO_TYPE_WAV 0x01
 #define NAME_COL_WIDTH 22

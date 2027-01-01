@@ -33,6 +33,7 @@
 #include "msxaudio_bios.h"
 #include "picoamp_rom.h"
 #include "mapper_detect.h"
+#include "../../sms/map.h"
 
 #ifndef APP_VERSION
 #define APP_VERSION "v1.00"
@@ -153,6 +154,7 @@ uint32_t file_size(const char *filename) {
 // Return a textual description of the mapper type given its number.
 const char* mapper_description(int number) {
     switch (number) {
+        case SMS_SEGA: return "SMS";
         case ROM_TYPE_SUNRISE:
         case ROM_TYPE_SUNRISE_MAPPER:
         case ROM_TYPE_SUNRISE_SD:
@@ -213,7 +215,7 @@ uint8_t detect_rom_type(const char *filename, uint32_t size) {
 static void print_usage(const char *prog_name) {
 
     printf("Usage: %s [-h] [-a] [-r] [-pa] [-s1] [-m1] [-c1] [-r1] [-s2] [-m2] [-c2] [-r2] [-s3] [-m3] [-o <filename>]\n", prog_name);
-    printf("  without options, the tool scans the current directory for .ROM files to include in the Explorer image\n");
+    printf("  without options, the tool scans the current directory for .ROM and .SMS files to include in the Explorer image\n");
     printf("Options:\n");
     printf("  -h   Show this help message\n");
     printf("  -a, --allnextor  Include all embedded Nextor system ROM options (-s1 to -r2, -s3 and -m3)\n");
@@ -439,7 +441,7 @@ int main(int argc, char *argv[])
     };
 
     // Standard Explorer build mode
-    printf("Scanning current directory for .ROM files...\n\n");
+    printf("Scanning current directory for .ROM and .SMS files...\n\n");
     DIR *dir;
     struct dirent *entry;
     FileInfo files[MAX_ROM_FILES]; // Array to track discovered ROM files
@@ -535,8 +537,9 @@ int main(int argc, char *argv[])
 
     // Process each directory entry
     while ((entry = readdir(dir)) != NULL) {
-        // Check for .ROM or .rom extension
-        if ((strstr(entry->d_name, ".ROM") == NULL) && (strstr(entry->d_name, ".rom") == NULL)) {
+        char *ext = strrchr(entry->d_name, '.');
+        bool sms = ext && equals_ignore_case(ext, ".sms");
+        if (!sms && (!ext || !equals_ignore_case(ext, ".rom"))) {
             continue;
         }
 
@@ -553,10 +556,7 @@ int main(int argc, char *argv[])
         bool mapper_forced = false;
         uint8_t forced_mapper_byte = 0;
 
-        char *dot_position = strstr(entry->d_name, ".ROM");
-        if (dot_position == NULL) {
-            dot_position = strstr(entry->d_name, ".rom");
-        }
+        char *dot_position = sms ? entry->d_name + strlen(entry->d_name) : ext;
 
         size_t name_length;
         if (dot_position != NULL) {
@@ -569,7 +569,7 @@ int main(int argc, char *argv[])
                 }
             }
 
-            if (last_period) {
+            if (!sms && last_period) {
                 const char *token_start = last_period + 1;
                 size_t token_length = (size_t)(dot_position - token_start);
                 if (token_length > 0) {
@@ -616,7 +616,21 @@ int main(int argc, char *argv[])
             continue;
         }
 
-        uint8_t mapper_byte = mapper_forced ? forced_mapper_byte : detect_rom_type(entry->d_name, rom_size);
+        if (sms) {
+            FILE *file = fopen(entry->d_name, "rb");
+            uint8_t *bytes = malloc(rom_size);
+            const uint8_t *payload = bytes;
+            uint32_t length = rom_size;
+            bool valid = file && bytes && fread(bytes,1,length,file) == length &&
+                         sms_image(&payload,&length);
+            if (file) fclose(file);
+            free(bytes);
+            if (!valid) {
+                printf("Skipping %s (unreadable or unsupported SMS image)\n", entry->d_name);
+                continue;
+            }
+        }
+        uint8_t mapper_byte = sms ? SMS_SEGA : mapper_forced ? forced_mapper_byte : detect_rom_type(entry->d_name, rom_size);
         if (mapper_byte == 0) {
             printf("Skipping %s (unsupported mapper)\n", entry->d_name);
             continue;

@@ -1,0 +1,21 @@
+#pragma once
+#define NEOS_PORT 0x6c
+#define NEOS_VERSION 2
+#define NEOS_REQUIRED 3
+#define NEOS_SELECT 0x10
+#define NEOS_PREPARE 0x20
+#define NEOS_CANCEL 0
+#define NEOS_BUSY 0
+#define NEOS_READY 0xa5
+#define NEOS_ERROR 0xe0
+#define NEOS_COMMIT 0xa5
+#define NEOS_POLLS 10000
+#define NEOS_IDENT_MS 100
+#define NEOS_PREP_MS 500
+#define NEOS_CLIENT_MS 250
+#define SMS_SEGA 25
+#define SMS_CODEMASTERS 26
+#define SMS_OPEN 0x47
+#define SMS_STAGE 0x48
+#define SMS_CLOSE 0x49
+#define SMS_WINDOW 0xb900

@@ -181,7 +181,7 @@ static void refresh_records_for_current_path(void) {
                 }
                 bool is_mp3 = has_mp3_extension(fno.fname);
                 bool is_wav = has_wav_extension(fno.fname);
-                bool is_rom = has_rom_extension(fno.fname);
+                bool is_rom = has_rom_extension(fno.fname) || has_sms_extension(fno.fname);
                 bool is_dsk = has_dsk_extension(fno.fname) && dsk_support_available();
 #if EXPLORER_MP3_DISABLED
                 // MP3 player temporarily disabled â€” skip MP3 entries.
@@ -228,7 +228,7 @@ static void refresh_records_for_current_path(void) {
                     continue;
                 }
 
-                uint8_t mapper = mapper_number_from_filename(fno.fname);
+                uint8_t mapper = has_sms_extension(fno.fname) ? SMS_SEGA : mapper_number_from_filename(fno.fname);
                 record_index = add_sd_rom_record(record_index, path, fno.fname, (uint32_t)fno.fsize, mapper);
                 sd_record_count++;
             }
@@ -366,7 +366,7 @@ static bool refresh_records_chunked(void) {
             if (fno.fattrib & AM_DIR) continue;
             bool is_mp3 = has_mp3_extension(fno.fname);
             bool is_wav = has_wav_extension(fno.fname);
-            bool is_rom = has_rom_extension(fno.fname);
+            bool is_rom = has_rom_extension(fno.fname) || has_sms_extension(fno.fname);
             bool is_dsk = has_dsk_extension(fno.fname) && dsk_support_available();
 #if EXPLORER_MP3_DISABLED
             // MP3 player temporarily disabled â€” skip MP3 entries.
@@ -406,7 +406,7 @@ static bool refresh_records_chunked(void) {
                 continue;
             }
 
-            uint8_t mapper = mapper_number_from_filename(fno.fname);
+            uint8_t mapper = has_sms_extension(fno.fname) ? SMS_SEGA : mapper_number_from_filename(fno.fname);
             refresh_record_index = add_sd_rom_record(refresh_record_index, path, fno.fname, (uint32_t)fno.fsize, mapper);
             sd_record_count++;
         }

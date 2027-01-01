@@ -45,7 +45,7 @@ all:
 
 # Refresh the ROM mapper SHA1 database (tool/src/romdb.h)
 romupdate:
-	$(PYTHON) $(ROMDB_GEN)
+	$(PYTHON) $(ROMDB_GEN) -o $(TOOL_DIR)/src/romdb.h
 
 msx:
 	"$(MAKE)" -C $(MSX_DIR) VERSION=$(VERSION)
