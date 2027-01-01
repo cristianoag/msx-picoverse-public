@@ -14,6 +14,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include "emu2149.h"
+#include "in_ram.h"
 
 static uint32_t voltbl[2][32] = {
   /* YM2149 - 32 steps */
@@ -210,7 +211,7 @@ PSG_readReg (PSG * psg, uint32_t reg)
 }
 
 void
-PSG_writeIO (PSG * psg, uint32_t adr, uint32_t val)
+IN_RAM(PSG_writeIO) (PSG * psg, uint32_t adr, uint32_t val)
 {
   if (adr & 1)
     PSG_writeReg (psg, psg->adr, val);
@@ -332,7 +333,7 @@ mix_output(PSG *psg)
 }
 
 int16_t
-PSG_calc (PSG * psg)
+IN_RAM(PSG_calc) (PSG * psg)
 {
   if (!psg->quality) 
   {
@@ -355,7 +356,7 @@ PSG_calc (PSG * psg)
 }
 
 void
-PSG_writeReg (PSG * psg, uint32_t reg, uint32_t val)
+IN_RAM(PSG_writeReg) (PSG * psg, uint32_t reg, uint32_t val)
 {
   int c;
 

@@ -11,6 +11,7 @@
  * - YMF281B presets by Chabin
  */
 #include "emu2413.h"
+#include "in_ram.h"
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -125,7 +126,7 @@ static uint8_t default_inst[OPLL_TONE_NUM][(16 + 3) * 8] = {{
 
 /* clang-format off */
 /* exp_table[x] = round((exp2((double)x / 256.0) - 1) * 1024) */
-static uint16_t exp_table[256] = {
+static TABLE_IN_RAM uint16_t exp_table[256] = {
 0,    3,    6,    8,    11,   14,   17,   20,   22,   25,   28,   31,   34,   37,   40,   42,
 45,   48,   51,   54,   57,   60,   63,   66,   69,   72,   75,   78,   81,   84,   87,   90,
 93,   96,   99,   102,  105,  108,  111,  114,  117,  120,  123,  126,  130,  133,  136,  139,
@@ -165,11 +166,11 @@ static uint16_t fullsin_table[PG_WIDTH] = {
 /* clang-format on */
 
 static uint16_t halfsin_table[PG_WIDTH];
-static uint16_t *wave_table_map[2] = {fullsin_table, halfsin_table};
+static TABLE_IN_RAM uint16_t *wave_table_map[2] = {fullsin_table, halfsin_table};
 
 /* pitch modulator */
 /* offset to fnum, rough approximation of 14 cents depth. */
-static int8_t pm_table[8][8] = {
+static TABLE_IN_RAM int8_t pm_table[8][8] = {
     {0, 0, 0, 0, 0, 0, 0, 0},    // fnum = 000xxxxxx
     {0, 0, 1, 0, 0, 0, -1, 0},   // fnum = 001xxxxxx
     {0, 1, 2, 1, 0, -1, -2, -1}, // fnum = 010xxxxxx
@@ -183,7 +184,7 @@ static int8_t pm_table[8][8] = {
 /* amplitude lfo table */
 /* The following envelop pattern is verified on real YM2413. */
 /* each element repeates 64 cycles */
-static uint8_t am_table[210] = {0,  0,  0,  0,  0,  0,  0,  0,  1,  1,  1,  1,  1,  1,  1,  1,  //
+static TABLE_IN_RAM uint8_t am_table[210] = {0,  0,  0,  0,  0,  0,  0,  0,  1,  1,  1,  1,  1,  1,  1,  1,  //
                                 2,  2,  2,  2,  2,  2,  2,  2,  3,  3,  3,  3,  3,  3,  3,  3,  //
                                 4,  4,  4,  4,  4,  4,  4,  4,  5,  5,  5,  5,  5,  5,  5,  5,  //
                                 6,  6,  6,  6,  6,  6,  6,  6,  7,  7,  7,  7,  7,  7,  7,  7,  //
@@ -201,7 +202,7 @@ static uint8_t am_table[210] = {0,  0,  0,  0,  0,  0,  0,  0,  1,  1,  1,  1,  
 
 /* envelope decay increment step table */
 /* based on andete's research */
-static uint8_t eg_step_tables[4][8] = {
+static TABLE_IN_RAM uint8_t eg_step_tables[4][8] = {
     {0, 1, 0, 1, 0, 1, 0, 1},
     {0, 1, 0, 1, 1, 1, 0, 1},
     {0, 1, 1, 1, 0, 1, 1, 1},
@@ -210,7 +211,7 @@ static uint8_t eg_step_tables[4][8] = {
 
 enum __OPLL_EG_STATE { ATTACK, DECAY, SUSTAIN, RELEASE, DAMP, UNKNOWN };
 
-static uint32_t ml_table[16] = {1,     1 * 2, 2 * 2,  3 * 2,  4 * 2,  5 * 2,  6 * 2,  7 * 2,
+static TABLE_IN_RAM uint32_t ml_table[16] = {1,     1 * 2, 2 * 2,  3 * 2,  4 * 2,  5 * 2,  6 * 2,  7 * 2,
                                 8 * 2, 9 * 2, 10 * 2, 10 * 2, 12 * 2, 12 * 2, 15 * 2, 15 * 2};
 
 #define dB2(x) ((x)*2)
@@ -301,7 +302,7 @@ void OPLL_RateConv_reset(OPLL_RateConv *conv) {
 }
 
 /* put original data to this converter at f_inp. */
-void OPLL_RateConv_putData(OPLL_RateConv *conv, int ch, int16_t data) {
+void IN_RAM(OPLL_RateConv_putData)(OPLL_RateConv *conv, int ch, int16_t data) {
   int16_t *buf = conv->buf[ch];
   int i;
   for (i = 0; i < LW - 1; i++) {
@@ -312,18 +313,28 @@ void OPLL_RateConv_putData(OPLL_RateConv *conv, int ch, int16_t data) {
 
 /* get resampled data from this converter at f_out. */
 /* this function must be called f_out / f_inp times per one putData call. */
-int16_t OPLL_RateConv_getData(OPLL_RateConv *conv, int ch) {
+int16_t IN_RAM(OPLL_RateConv_getData)(OPLL_RateConv *conv, int ch) {
   int16_t *buf = conv->buf[ch];
   int32_t sum = 0;
   int k;
   double dn;
+  int32_t low, high;
   conv->timer += conv->f_ratio;
   dn = conv->timer - floor(conv->timer);
   conv->timer = dn;
 
+  // The original computed |trunc((k - (LW/2-1) - dn) * SINC_RESO)| in double for each k.
+  // The part of k is an integer, so it is enough to round dn * SINC_RESO once down and
+  // once up; the result is the same, bit by bit.
+  dn *= SINC_RESO;
+  low = (int32_t)dn;
+  high = low + ((double)low != dn);
   for (k = 0; k < LW; k++) {
-    double x = ((double)k - (LW / 2 - 1)) - dn;
-    sum += buf[k] * lookup_sinc_table(conv->sinc_table, x);
+    int32_t a = (k - (LW / 2 - 1)) * SINC_RESO;
+    int32_t i = a > 0 ? a - high : low - a;
+    if (i > SINC_RESO * LW / 2 - 1)
+      i = SINC_RESO * LW / 2 - 1;
+    sum += buf[k] * conv->sinc_table[i];
   }
   return sum >> SINC_AMP_BITS;
 }
@@ -502,7 +513,7 @@ enum SLOT_UPDATE_FLAG {
 
 static INLINE void request_update(OPLL_SLOT *slot, int flag) { slot->update_requests |= flag; }
 
-static void commit_slot_update(OPLL_SLOT *slot) {
+static void IN_RAM(commit_slot_update)(OPLL_SLOT *slot) {
 
 #if OPLL_DEBUG
   if (slot->last_eg_state != slot->eg_state) {
@@ -718,7 +729,7 @@ static INLINE void update_rhythm_mode(OPLL *opll) {
   opll->rhythm_mode = new_rhythm_mode;
 }
 
-static void update_ampm(OPLL *opll) {
+static void IN_RAM(update_ampm)(OPLL *opll) {
   if (opll->test_flag & 2) {
     opll->pm_phase = 0;
     opll->am_phase = 0;
@@ -729,7 +740,7 @@ static void update_ampm(OPLL *opll) {
   opll->lfo_am = am_table[(opll->am_phase >> 6) % sizeof(am_table)];
 }
 
-static void update_noise(OPLL *opll, int cycle) {
+static void IN_RAM(update_noise)(OPLL *opll, int cycle) {
   int i;
   for (i = 0; i < cycle; i++) {
     if (opll->noise & 1) {
@@ -739,7 +750,7 @@ static void update_noise(OPLL *opll, int cycle) {
   }
 }
 
-static void update_short_noise(OPLL *opll) {
+static void IN_RAM(update_short_noise)(OPLL *opll) {
   const uint32_t pg_hh = opll->slot[SLOT_HH].pg_out;
   const uint32_t pg_cym = opll->slot[SLOT_CYM].pg_out;
 
@@ -877,7 +888,7 @@ static INLINE void calc_envelope(OPLL_SLOT *slot, OPLL_SLOT *buddy, uint16_t eg_
   }
 }
 
-static void update_slots(OPLL *opll) {
+static void IN_RAM(update_slots)(OPLL *opll) {
   int i;
   opll->eg_counter++;
 
@@ -984,7 +995,7 @@ static INLINE int16_t calc_slot_hat(OPLL *opll) {
 #define _MO(x) (-(x) >> 1)
 #define _RO(x) (x)
 
-static void update_output(OPLL *opll) {
+static void IN_RAM(update_output)(OPLL *opll) {
   int16_t *out;
   int i;
 
@@ -1201,7 +1212,7 @@ void OPLL_setQuality(OPLL *opll, uint8_t q) {}
 
 void OPLL_setChipType(OPLL *opll, uint8_t type) { opll->chip_type = type; }
 
-void OPLL_writeReg(OPLL *opll, uint32_t reg, uint8_t data) {
+void IN_RAM(OPLL_writeReg)(OPLL *opll, uint32_t reg, uint8_t data) {
   int ch, i;
 
   if (reg >= 0x40)
@@ -1375,7 +1386,7 @@ void OPLL_writeReg(OPLL *opll, uint32_t reg, uint8_t data) {
   }
 }
 
-void OPLL_writeIO(OPLL *opll, uint32_t adr, uint8_t val) {
+void IN_RAM(OPLL_writeIO)(OPLL *opll, uint32_t adr, uint8_t val) {
   if (adr & 1)
     OPLL_writeReg(opll, opll->adr, val);
   else
@@ -1453,7 +1464,7 @@ void OPLL_resetPatch(OPLL *opll, uint8_t type) {
     OPLL_copyPatch(opll, i, &default_patch[type % OPLL_TONE_NUM][i]);
 }
 
-int16_t OPLL_calc(OPLL *opll) {
+int16_t IN_RAM(OPLL_calc)(OPLL *opll) {
   while (opll->out_step > opll->out_time) {
     opll->out_time += opll->inp_step;
     update_output(opll);

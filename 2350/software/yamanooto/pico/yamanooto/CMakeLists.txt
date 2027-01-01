@@ -68,11 +68,12 @@ target_link_libraries(yamanooto
     pico_multicore
     pico_audio_i2s
     hardware_dma
+    hardware_uart
     hardware_flash
     hardware_pio)
 
 target_compile_definitions(yamanooto PRIVATE
-    PICO_AUDIO_I2S_PIO=0
+    PICO_AUDIO_I2S_PIO=1
     YAMANOOTO_USB_STDIO_DEBUG=$<BOOL:${YAMANOOTO_USB_STDIO_DEBUG}>
     YAMANOOTO_FMVOICE_TRACE=0
     PICO_STDIO_USB_CONNECT_WAIT_TIMEOUT_MS=0

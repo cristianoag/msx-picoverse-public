@@ -47,6 +47,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include "emu2212.h"
+#include "in_ram.h"
 
 #define GETA_BITS 22
 
@@ -191,7 +192,7 @@ mix_output (SCC *scc) {
 }
 
 int16_t
-SCC_calc (SCC *scc) {
+IN_RAM(SCC_calc) (SCC *scc) {
     if (!scc->quality) {
         update_output (scc);
         return mix_output (scc);
@@ -207,7 +208,7 @@ SCC_calc (SCC *scc) {
 }
 
 uint32_t
-SCC_readReg (SCC *scc, uint32_t adr) {
+IN_RAM(SCC_readReg) (SCC *scc, uint32_t adr) {
     if (adr < 0xA0)
         return scc->wave[adr >> 5][adr & 0x1f];
     else if (0xC0 < adr && adr < 0xF0)
@@ -216,7 +217,7 @@ SCC_readReg (SCC *scc, uint32_t adr) {
         return 0;
 }
 
-void SCC_writeReg (SCC *scc, uint32_t adr, uint32_t val) {
+void IN_RAM(SCC_writeReg) (SCC *scc, uint32_t adr, uint32_t val) {
     int ch;
     uint32_t freq;
 
@@ -392,7 +393,7 @@ SCC_read (SCC *scc, uint32_t adr) {
 }
 
 uint32_t
-SCC_readMem (SCC *scc, uint32_t adr) {
+IN_RAM(SCC_readMem) (SCC *scc, uint32_t adr) {
     switch (scc->type) {
     case SCC_STANDARD:
         return read_standard (scc, adr);
@@ -406,7 +407,7 @@ SCC_readMem (SCC *scc, uint32_t adr) {
 }
 
 void
-SCC_writeMem (SCC *scc, uint32_t adr, uint32_t val) {
+IN_RAM(SCC_writeMem) (SCC *scc, uint32_t adr, uint32_t val) {
     val = val & 0xFF;
 
     switch (scc->type) {
